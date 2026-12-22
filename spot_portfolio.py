@@ -297,18 +297,7 @@ def sell_open_position(price, reason="MANUAL", fee_rate=DEFAULT_FEE_RATE, db_pat
 
         if sell_fee < 0:
             raise ValueError("Некорректная комиссия продажи.")
-        if not all(
-            math.isfinite(value)
-            for value in (gross_proceeds, sell_fee, net_proceeds, pnl)
-        ):
-            raise ValueError("Переполнение или некорректный результат продажи.")
-
-        if gross_proceeds <= 0 or net_proceeds <= 0:
-            raise ValueError("Некорректная сумма продажи.")
-
-        if sell_fee < 0:
-            raise ValueError("Некорректная комиссия продажи.")
-
+        
         wallet_update = conn.execute(
             """
             UPDATE wallet
@@ -369,28 +358,39 @@ def check_position_exit(
     low = _to_finite_float(low, "Low")
     fee_rate = _to_finite_float(fee_rate, "Комиссия")
 
-    if not math.isfinite(high) or not math.isfinite(low):
-        raise ValueError("High и low должны быть конечными числами.")
-
     if high <= 0 or low <= 0 or low > high:
         raise ValueError("Некорректные значения high/low.")
 
-    if not math.isfinite(fee_rate) or not 0 <= fee_rate < 1:
+    if not 0 <= fee_rate < 1:
         raise ValueError("Некорректная комиссия.")
 
     with _connect(db_path) as conn:
         trade = conn.execute("""
-            SELECT id, stop_loss, take_profit
+            SELECT id, entry_price, stop_loss, take_profit
             FROM spot_trades
             WHERE status = 'OPEN'
             ORDER BY id DESC LIMIT 1
         """).fetchone()
 
-    if trade is None or trade["stop_loss"] is None or trade["take_profit"] is None:
+    if trade is None:
         return None
 
-    sl = float(trade["stop_loss"])
-    tp = float(trade["take_profit"])
+    if trade["stop_loss"] is None or trade["take_profit"] is None:
+        return None
+
+    entry_price = _to_finite_float(
+        trade["entry_price"],
+        "Цена покупки",
+    )
+
+    sl = _to_finite_float(trade["stop_loss"], "Stop Loss")
+    tp = _to_finite_float(trade["take_profit"], "Take Profit")
+
+    if not 0 < sl < entry_price < tp:
+        raise ValueError(
+            "Уровни должны соответствовать условию: "
+            "Stop Loss < цена покупки < Take Profit."
+        )
 
     if low <= sl:
         return sell_open_position(

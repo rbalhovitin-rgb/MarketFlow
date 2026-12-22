@@ -590,3 +590,61 @@ def test_buy_spot_rolls_back_if_trade_insert_fails(tmp_path):
         ).fetchone()[0]
 
     assert count == 0
+
+@pytest.mark.parametrize(
+    "stop_loss, take_profit",
+    [
+        (0, 55000),
+        (-100, 55000),
+        (56000, 55000),
+        (50000, 50000),
+        ("invalid", 55000),
+        (49000, "invalid"),
+    ],
+)
+def test_check_position_exit_rejects_invalid_sl_tp(
+    tmp_path,
+    stop_loss,
+    take_profit,
+):
+    db_path = tmp_path / "test_portfolio.db"
+
+    init_portfolio(initial_balance=1000, db_path=db_path)
+
+    buy_result = buy_spot(
+        symbol="BTCUSDT",
+        price=50000,
+        budget=100,
+        stop_loss=49000,
+        take_profit=55000,
+        db_path=db_path,
+    )
+
+    assert buy_result["status"] == "BOUGHT"
+
+    # Намеренно повреждаем уровни в тестовой базе.
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            """
+            UPDATE spot_trades
+            SET stop_loss = ?, take_profit = ?
+            WHERE id = ?
+            """,
+            (stop_loss, take_profit, buy_result["trade_id"]),
+        )
+
+    with pytest.raises(ValueError):
+        check_position_exit(
+            high=52000,
+            low=48000,
+            db_path=db_path,
+        )
+
+    # Проверяем, что позиция не была закрыта.
+    with sqlite3.connect(db_path) as conn:
+        status = conn.execute(
+            "SELECT status FROM spot_trades WHERE id = ?",
+            (buy_result["trade_id"],),
+        ).fetchone()[0]
+
+    assert status == "OPEN"
