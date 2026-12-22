@@ -1,4 +1,5 @@
 
+import pytest
 import asyncio
 from unittest.mock import AsyncMock, MagicMock, call
 
@@ -48,3 +49,34 @@ def test_start_telegram_bot_initializes_and_starts_application(monkeypatch):
     application.updater.start_polling.assert_awaited_once()
 
     assert result is application
+
+def test_start_telegram_bot_cleans_up_if_polling_fails(monkeypatch):
+    """Проверяем очистку ресурсов при ошибке запуска Telegram."""
+
+    application = MagicMock()
+    application.initialize = AsyncMock()
+    application.start = AsyncMock()
+    application.updater.start_polling = AsyncMock(
+        side_effect=RuntimeError("polling failed")
+    )
+
+    # Имитируем частично запущенное приложение.
+    application.running = True
+    application.updater.running = True
+
+    builder = MagicMock()
+    builder.token.return_value = builder
+    builder.build.return_value = application
+
+    monkeypatch.setattr(
+        telegram_bot.Application,
+        "builder",
+        MagicMock(return_value=builder),
+    )
+
+    with pytest.raises(RuntimeError, match="polling failed"):
+        asyncio.run(telegram_bot.start_telegram_bot())
+
+    application.updater.stop.assert_awaited_once()
+    application.stop.assert_awaited_once()
+    application.shutdown.assert_awaited_once()
