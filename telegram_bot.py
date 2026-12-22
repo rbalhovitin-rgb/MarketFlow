@@ -12,7 +12,7 @@ from telegram import (
     InlineKeyboardButton,
     InlineKeyboardMarkup
 )
-from telegram.error import RetryAfter, NetworkError
+from telegram.error import BadRequest, RetryAfter, NetworkError
 from telegram.ext import (
     Application,
     CommandHandler,
@@ -138,7 +138,13 @@ async def send_message(text):
             )
 
             await asyncio.sleep(delay)
-
+            
+        except BadRequest:
+            logger.error(
+                "Telegram отклонил сообщение. "
+                "Повторная отправка не выполняется."
+            )
+            raise
         except NetworkError:
             if attempt == max_attempts:
                 logger.exception(

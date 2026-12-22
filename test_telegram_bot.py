@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock, MagicMock, call
 
 import pytest
 import telegram_bot
-from telegram.error import NetworkError, RetryAfter
+from telegram.error import BadRequest, NetworkError, RetryAfter
 
 def test_stop_telegram_bot_stops_all_components():
     """Проверяем последовательность остановки Telegram."""
@@ -153,3 +153,26 @@ def test_send_message_retries_after_telegram_rate_limit(monkeypatch):
     assert result is True
     assert bot.send_message.await_count == 2
     sleep.assert_awaited_once_with(3.0)
+
+def test_send_message_does_not_retry_bad_request(monkeypatch):
+    bot = MagicMock()
+    bot.__aenter__ = AsyncMock(return_value=bot)
+    bot.__aexit__ = AsyncMock(return_value=False)
+    bot.send_message = AsyncMock(
+        side_effect=BadRequest("Неправильный запрос")
+    )
+
+    monkeypatch.setattr(
+        telegram_bot,
+        "Bot",
+        MagicMock(return_value=bot),
+    )
+
+    sleep = AsyncMock()
+    monkeypatch.setattr(telegram_bot.asyncio, "sleep", sleep)
+
+    with pytest.raises(BadRequest):
+        asyncio.run(telegram_bot.send_message("Тест"))
+
+    assert bot.send_message.await_count == 1
+    sleep.assert_not_awaited()
