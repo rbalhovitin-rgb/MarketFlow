@@ -1,10 +1,10 @@
 
-import pytest
 import asyncio
 from unittest.mock import AsyncMock, MagicMock, call
 
+import pytest
 import telegram_bot
-
+from telegram.error import NetworkError, RetryAfter
 
 def test_stop_telegram_bot_stops_all_components():
     """Проверяем последовательность остановки Telegram."""
@@ -83,3 +83,73 @@ def test_start_telegram_bot_cleans_up_if_polling_fails(monkeypatch):
     application.updater.stop.assert_awaited_once()
     application.stop.assert_awaited_once()
     application.shutdown.assert_awaited_once()
+
+def test_send_message_retries_after_network_error(monkeypatch):
+    bot = MagicMock()
+    bot.__aenter__ = AsyncMock(return_value=bot)
+    bot.__aexit__ = AsyncMock(return_value=False)
+    bot.send_message = AsyncMock(
+        side_effect=[NetworkError("network error"), None]
+    )
+
+    monkeypatch.setattr(
+        telegram_bot,
+        "Bot",
+        MagicMock(return_value=bot),
+    )
+
+    sleep = AsyncMock()
+    monkeypatch.setattr(telegram_bot.asyncio, "sleep", sleep)
+
+    result = asyncio.run(telegram_bot.send_message("Тест"))
+
+    assert result is True
+    assert bot.send_message.await_count == 2
+    sleep.assert_awaited_once_with(2)
+
+
+def test_send_message_stops_after_three_network_errors(monkeypatch):
+    bot = MagicMock()
+    bot.__aenter__ = AsyncMock(return_value=bot)
+    bot.__aexit__ = AsyncMock(return_value=False)
+    bot.send_message = AsyncMock(
+        side_effect=NetworkError("network error")
+    )
+
+    monkeypatch.setattr(
+        telegram_bot,
+        "Bot",
+        MagicMock(return_value=bot),
+    )
+
+    sleep = AsyncMock()
+    monkeypatch.setattr(telegram_bot.asyncio, "sleep", sleep)
+
+    with pytest.raises(NetworkError):
+        asyncio.run(telegram_bot.send_message("Тест"))
+
+    assert bot.send_message.await_count == 3
+    sleep.assert_has_awaits([call(2), call(4)])
+
+def test_send_message_retries_after_telegram_rate_limit(monkeypatch):
+    bot = MagicMock()
+    bot.__aenter__ = AsyncMock(return_value=bot)
+    bot.__aexit__ = AsyncMock(return_value=False)
+    bot.send_message = AsyncMock(
+        side_effect=[RetryAfter(3), None]
+    )
+
+    monkeypatch.setattr(
+        telegram_bot,
+        "Bot",
+        MagicMock(return_value=bot),
+    )
+
+    sleep = AsyncMock()
+    monkeypatch.setattr(telegram_bot.asyncio, "sleep", sleep)
+
+    result = asyncio.run(telegram_bot.send_message("Тест"))
+
+    assert result is True
+    assert bot.send_message.await_count == 2
+    sleep.assert_awaited_once_with(3.0)

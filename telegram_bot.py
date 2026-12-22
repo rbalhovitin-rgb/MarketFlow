@@ -1,5 +1,8 @@
 
 import os
+import asyncio
+import logging
+
 from datetime import datetime
 
 from dotenv import load_dotenv
@@ -9,6 +12,7 @@ from telegram import (
     InlineKeyboardButton,
     InlineKeyboardMarkup
 )
+from telegram.error import RetryAfter, NetworkError
 from telegram.ext import (
     Application,
     CommandHandler,
@@ -17,6 +21,9 @@ from telegram.ext import (
 )
 
 from trade_history import get_stats, get_recent
+
+
+logger = logging.getLogger("marketflow")
 
 
 load_dotenv()
@@ -93,13 +100,67 @@ def get_keyboard():
 # ==========================================
 
 async def send_message(text):
+    """Отправляет сообщение в Telegram с повторными попытками."""
 
-    async with Bot(token=BOT_TOKEN) as bot:
+    max_attempts = 3
 
-        await bot.send_message(
-            chat_id=CHAT_ID,
-            text=text
-        )
+    for attempt in range(1, max_attempts + 1):
+        try:
+            async with Bot(token=BOT_TOKEN) as bot:
+                await bot.send_message(
+                    chat_id=CHAT_ID,
+                    text=text
+                )
+
+            return True
+
+        except RetryAfter as error:
+            if attempt == max_attempts:
+                logger.exception(
+                    "Telegram ограничил частоту отправки. "
+                    "Попытки исчерпаны."
+                )
+                raise
+
+            delay = error.retry_after
+
+            if hasattr(delay, "total_seconds"):
+                delay = delay.total_seconds()
+
+            delay = float(delay)
+
+            logger.warning(
+                "Telegram ограничил отправку. "
+                "Повтор через %.1f секунд. Попытка %s/%s.",
+                delay,
+                attempt,
+                max_attempts,
+            )
+
+            await asyncio.sleep(delay)
+
+        except NetworkError:
+            if attempt == max_attempts:
+                logger.exception(
+                    "Не удалось отправить сообщение в Telegram "
+                    "после %s попыток.",
+                    max_attempts,
+                )
+                raise
+
+            delay = 2 ** attempt
+
+            logger.warning(
+                "Сетевая ошибка Telegram. "
+                "Повтор через %s секунд. Попытка %s/%s.",
+                delay,
+                attempt,
+                max_attempts,
+            )
+
+            await asyncio.sleep(delay)
+
+    return False
 
 
 # ==========================================
