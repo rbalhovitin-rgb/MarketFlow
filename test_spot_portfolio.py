@@ -325,24 +325,6 @@ def test_failed_sell_does_not_change_portfolio():
         assert history_after == history_before
 
 @pytest.mark.parametrize(
-    "initial_balance",
-    [
-        0,
-        -100,
-        float("nan"),
-        float("inf"),
-        float("-inf"),
-    ],
-)
-def test_init_portfolio_rejects_invalid_initial_balance(initial_balance):
-    with tempfile.TemporaryDirectory() as folder:
-        db_path = os.path.join(folder, "test_spot.db")
-
-        with pytest.raises(ValueError):
-            init_portfolio(initial_balance, db_path=db_path)
-
-
-@pytest.mark.parametrize(
     "high, low",
     [
         (float("nan"), 100),
@@ -471,7 +453,6 @@ def test_check_position_exit_rejects_invalid_values(
             fee_rate=fee_rate,
         )
 
-
 @pytest.mark.parametrize(
     "initial_balance",
     [
@@ -496,3 +477,30 @@ def test_init_portfolio_rejects_invalid_initial_balance(
             initial_balance=initial_balance,
             db_path=db_path,
         )
+
+def test_init_portfolio_does_not_reset_existing_balance(tmp_path):
+    db_path = tmp_path / "persistent_wallet.db"
+
+    init_portfolio(initial_balance=1000, db_path=db_path)
+
+    buy_spot(
+        symbol="BTCUSDT",
+        price=50000,
+        budget=100,
+        stop_loss=49000,
+        take_profit=52000,
+        db_path=db_path,
+    )
+
+    wallet_before = get_wallet(db_path=db_path)
+
+    init_portfolio(initial_balance=5000, db_path=db_path)
+
+    wallet_after = get_wallet(db_path=db_path)
+
+    assert wallet_after["usdt_balance"] == pytest.approx(
+        wallet_before["usdt_balance"]
+    )
+    assert wallet_after["btc_quantity"] == pytest.approx(
+        wallet_before["btc_quantity"]
+    )
