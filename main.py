@@ -43,6 +43,7 @@ logger = setup_logging()
 SYMBOL = "BTCUSDT"
 SCAN_INTERVAL = 300             # анализ и сообщение каждые 5 минут
 TRADE_CHECK_INTERVAL = 60       # проверка SL/TP каждую минуту
+TELEGRAM_RECONNECT_INTERVAL = 60  # Повторное подключение Telegram раз в минуту
 ANALYSIS_INTERVAL = "60"        # сигнал рассчитываем по часовым свечам
 TRADE_INTERVAL = "5"            # SL/TP проверяем по 5-минутным свечам
 CANDLE_LIMIT = 1000
@@ -143,6 +144,7 @@ async def check_spot_position(candles=None):
             float(candle["high"]),
             float(candle["low"]),
             fee_rate=FEE_RATE,
+            open_price=float(candle["open"]),
         )
 
         if result and result.get("status") == "SOLD":
@@ -205,6 +207,22 @@ async def start_telegram_safely():
             "MarketFlow продолжит работу без Telegram."
         )
         return None
+
+async def reconnect_telegram_if_due(
+    telegram_app,
+    current_time,
+    next_retry,
+):
+    """Повторно подключает Telegram, если наступило время новой попытки."""
+
+    if telegram_app is not None or current_time < next_retry:
+        return telegram_app, next_retry
+
+    telegram_app = await start_telegram_safely()
+
+    next_retry = time.monotonic() + TELEGRAM_RECONNECT_INTERVAL
+
+    return telegram_app, next_retry
 
 async def notify_closed_position(trade):
     reason_text = {
@@ -479,6 +497,7 @@ async def main():
     last_sent_signal = None
     next_scan = 0.0
     next_trade_check = 0.0
+    next_telegram_retry = 0.0
     telegram_app = None
 
     print("\n" + "=" * 58)
@@ -491,12 +510,21 @@ async def main():
 
     try:
         telegram_app = await start_telegram_safely()
+        next_telegram_retry = (
+            time.monotonic() + TELEGRAM_RECONNECT_INTERVAL
+        )
 
         while True:
             monitoring_enabled, _ = get_control_state()
             manual_request = consume_analysis_request()
             current_time = time.monotonic()
-
+            telegram_app, next_telegram_retry = (
+                await reconnect_telegram_if_due(
+                    telegram_app,
+                    current_time,
+                    next_telegram_retry,
+                )
+            )
             # Проверка истории торговых сигналов.
             # Работает независимо от состояния виртуального портфеля.
             if current_time >= next_trade_check:

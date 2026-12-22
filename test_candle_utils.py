@@ -142,14 +142,19 @@ def test_validate_candles_rejects_wrong_order():
         validate_candles(df, "60")
 
 
-def test_validate_candles_rejects_missing_candles():
+def test_validate_candles_allows_missing_candles():
     df = make_candles([
         8 * 3_600_000,
         10 * 3_600_000,
     ])
 
-    with pytest.raises(ValueError, match="пропуски"):
-        validate_candles(df, "60")
+    result = validate_candles(df, "60")
+
+    assert len(result) == 2
+    assert result["time"].tolist() == [
+        8 * 3_600_000,
+        10 * 3_600_000,
+    ]
 
 
 def test_validate_candles_rejects_invalid_high():

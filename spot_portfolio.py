@@ -351,15 +351,34 @@ def check_position_exit(
     low,
     fee_rate=DEFAULT_FEE_RATE,
     db_path=DB_NAME,
+    open_price=None,
 ):
-    """Проверяет диапазон свечи; если SL и TP задеты вместе, выбирает SL."""
+    """Проверяет закрытую свечу и виртуально исполняет SL/TP.
+
+    Если свеча открылась ниже Stop Loss, стоп исполняется по цене открытия
+    (моделирование проскальзывания при гэпе вниз).
+
+    Take Profit исполняется по заданному уровню: это консервативная модель,
+    которая не приписывает дополнительную прибыль при гэпе вверх.
+
+    Если open_price не передан, сохраняется прежнее поведение для обратной
+    совместимости со старым кодом и тестами.
+    """
 
     high = _to_finite_float(high, "High")
     low = _to_finite_float(low, "Low")
     fee_rate = _to_finite_float(fee_rate, "Комиссия")
 
+    if open_price is not None:
+        open_price = _to_finite_float(open_price, "Open")
+        if open_price <= 0:
+            raise ValueError("Цена открытия свечи должна быть больше нуля.")
+
     if high <= 0 or low <= 0 or low > high:
         raise ValueError("Некорректные значения high/low.")
+
+    if open_price is not None and not low <= open_price <= high:
+        raise ValueError("Цена открытия должна находиться между low и high.")
 
     if not 0 <= fee_rate < 1:
         raise ValueError("Некорректная комиссия.")
@@ -392,9 +411,15 @@ def check_position_exit(
             "Stop Loss < цена покупки < Take Profit."
         )
 
+    # Приоритет Stop Loss сохраняется, если в одной свече задеты оба уровня.
     if low <= sl:
+        # Если рынок открылся ниже стопа, используем цену открытия,
+        # а не недостижимый старый уровень Stop Loss.
+        execution_price = (
+            min(sl, open_price) if open_price is not None else sl
+        )
         return sell_open_position(
-            sl,
+            execution_price,
             reason="STOP_LOSS",
             fee_rate=fee_rate,
             db_path=db_path,

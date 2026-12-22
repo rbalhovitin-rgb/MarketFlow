@@ -139,6 +139,7 @@ def test_check_spot_position_reuses_provided_candles(monkeypatch):
 
     candles = pd.DataFrame({
         "time": [1000],
+        "open": [100],
         "high": [105],
         "low": [95],
     })
@@ -175,7 +176,7 @@ def test_check_spot_position_reuses_provided_candles(monkeypatch):
     monkeypatch.setattr(
         main,
         "check_position_exit",
-        lambda high, low, fee_rate: expected,
+        lambda high, low, fee_rate, open_price: expected,
     )
 
     result = asyncio.run(
@@ -251,4 +252,105 @@ def test_start_telegram_safely_handles_connection_error(monkeypatch):
     )
 
     assert result is None
+    start_bot.assert_awaited_once()
+
+def test_telegram_reconnect_skips_when_already_connected(monkeypatch):
+    application = object()
+    start_bot = AsyncMock()
+
+    monkeypatch.setattr(
+        marketflow_main,
+        "start_telegram_safely",
+        start_bot,
+    )
+
+    result = asyncio.run(
+        marketflow_main.reconnect_telegram_if_due(
+            application,
+            200,
+            100,
+        )
+    )
+
+    assert result == (application, 100)
+    start_bot.assert_not_awaited()
+
+
+def test_telegram_reconnect_waits_until_interval(monkeypatch):
+    start_bot = AsyncMock()
+
+    monkeypatch.setattr(
+        marketflow_main,
+        "start_telegram_safely",
+        start_bot,
+    )
+
+    result = asyncio.run(
+        marketflow_main.reconnect_telegram_if_due(
+            None,
+            150,
+            160,
+        )
+    )
+
+    assert result == (None, 160)
+    start_bot.assert_not_awaited()
+
+
+def test_telegram_reconnect_succeeds_when_due(monkeypatch):
+    application = object()
+    start_bot = AsyncMock(return_value=application)
+
+    monkeypatch.setattr(
+        marketflow_main,
+        "start_telegram_safely",
+        start_bot,
+    )
+    monkeypatch.setattr(
+        marketflow_main.time,
+        "monotonic",
+        lambda: 220,
+    )
+
+    result = asyncio.run(
+        marketflow_main.reconnect_telegram_if_due(
+            None,
+            160,
+            160,
+        )
+    )
+
+    assert result == (
+        application,
+        220 + marketflow_main.TELEGRAM_RECONNECT_INTERVAL,
+    )
+    start_bot.assert_awaited_once()
+
+
+def test_telegram_reconnect_schedules_next_attempt_after_failure(monkeypatch):
+    start_bot = AsyncMock(return_value=None)
+
+    monkeypatch.setattr(
+        marketflow_main,
+        "start_telegram_safely",
+        start_bot,
+    )
+    monkeypatch.setattr(
+        marketflow_main.time,
+        "monotonic",
+        lambda: 220,
+    )
+
+    result = asyncio.run(
+        marketflow_main.reconnect_telegram_if_due(
+            None,
+            160,
+            160,
+        )
+    )
+
+    assert result == (
+        None,
+        220 + marketflow_main.TELEGRAM_RECONNECT_INTERVAL,
+    )
     start_bot.assert_awaited_once()
