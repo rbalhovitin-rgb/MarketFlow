@@ -138,7 +138,7 @@ async def send_message(text):
             )
 
             await asyncio.sleep(delay)
-            
+
         except BadRequest:
             logger.error(
                 "Telegram отклонил сообщение. "
