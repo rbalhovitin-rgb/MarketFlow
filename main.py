@@ -93,8 +93,9 @@ def portfolio_summary():
 # ПРОВЕРКА ОТКРЫТОЙ ПОЗИЦИИ ПО ЗАКРЫТЫМ 5-МИНУТНЫМ СВЕЧАМ
 # ============================================================
 
-async def check_spot_position():
-    """Проверяет все доступные закрытые свечи после момента покупки."""
+async def check_spot_position(candles=None):
+    """Проверяет открытую позицию по закрытым 5-минутным свечам."""
+
     wallet = await asyncio.to_thread(get_wallet)
     if wallet["open_positions"] == 0:
         return None
@@ -103,30 +104,38 @@ async def check_spot_position():
     if not history:
         return None
 
-    open_trade = next((trade for trade in history if trade["status"] == "OPEN"), None)
+    open_trade = next(
+        (trade for trade in history if trade["status"] == "OPEN"),
+        None,
+    )
     if open_trade is None:
         return None
 
     entry_time = to_utc_datetime(open_trade["created_at"])
 
-    candles = await asyncio.to_thread(
-        exchange.get_candles,
-        SYMBOL,
-        TRADE_INTERVAL,
-        CANDLE_LIMIT,
-    )
+    if candles is None:
+        candles = await asyncio.to_thread(
+            exchange.get_candles,
+            SYMBOL,
+            TRADE_INTERVAL,
+            CANDLE_LIMIT,
+        )
+
     if candles is None or candles.empty:
         return None
 
-    # Используем только закрытые и актуальные 5-минутные свечи.
     closed_candles = get_closed_candles(
         candles,
         TRADE_INTERVAL,
     )
 
-    closed_candles["_utc_time"] = closed_candles["time"].apply(to_utc_datetime)
-    # Свеча, начавшаяся до виртуальной покупки, не может закрыть эту позицию.
-    eligible = closed_candles[closed_candles["_utc_time"] >= entry_time]
+    closed_candles["_utc_time"] = (
+        closed_candles["time"].apply(to_utc_datetime)
+    )
+
+    eligible = closed_candles[
+        closed_candles["_utc_time"] >= entry_time
+    ]
 
     for _, candle in eligible.iterrows():
         result = await asyncio.to_thread(
@@ -134,20 +143,22 @@ async def check_spot_position():
             float(candle["high"]),
             float(candle["low"]),
         )
+
         if result and result.get("status") == "SOLD":
             return result
 
     return None
 
-async def check_signal_history():
+async def check_signal_history(candles=None):
     """Проверяет сохранённые сигналы по закрытым 5-минутным свечам."""
 
-    candles = await asyncio.to_thread(
-        exchange.get_candles,
-        SYMBOL,
-        TRADE_INTERVAL,
-        CANDLE_LIMIT,
-    )
+    if candles is None:
+        candles = await asyncio.to_thread(
+            exchange.get_candles,
+            SYMBOL,
+            TRADE_INTERVAL,
+            CANDLE_LIMIT,
+        )
 
     if candles is None or candles.empty:
         return []
@@ -461,41 +472,77 @@ async def main():
             # Работает независимо от состояния виртуального портфеля.
             if current_time >= next_trade_check:
 
-                try:
-                    closed_signals = await check_signal_history()
+                trade_candles = None
 
-                    for item in closed_signals:
-                        result_text = (
-                            "🟢 TAKE PROFIT"
-                            if item["result"] == "TP"
-                            else "🔴 STOP LOSS"
+                # Один запрос к Bybit для обеих проверок.
+                try:
+                    trade_candles = await asyncio.to_thread(
+                        exchange.get_candles,
+                        SYMBOL,
+                        TRADE_INTERVAL,
+                        CANDLE_LIMIT,
+                    )
+
+                    if trade_candles is None or trade_candles.empty:
+                        trade_candles = None
+                        logger.warning(
+                            "Bybit не вернул 5-минутные свечи."
                         )
 
-                        message = (
-                            "📊 ИСТОРИЯ ТОРГОВЫХ СИГНАЛОВ\n\n"
-                            f"Монета: {SYMBOL}\n"
-                            f"Сигнал: {item['signal']}\n"
-                            f"Результат: {result_text}\n"
+                except Exception:
+                    logger.exception(
+                        "Ошибка получения 5-минутных свечей"
+                    )
+
+                # Проверка истории торговых сигналов.
+                if trade_candles is not None:
+                    try:
+                        closed_signals = await check_signal_history(
+                            trade_candles
+                        )
+
+                        for item in closed_signals:
+                            result_text = (
+                                "🟢 TAKE PROFIT"
+                                if item["result"] == "TP"
+                                else "🔴 STOP LOSS"
+                            )
+
+                            message = (
+                                "📊 ИСТОРИЯ ТОРГОВЫХ СИГНАЛОВ\n\n"
+                                f"Монета: {SYMBOL}\n"
+                                f"Сигнал: {item['signal']}\n"
+                                f"Результат: {result_text}\n"
                             f"ID сигнала: {item['id']}\n"
-                            f"Время закрытия: {item['closed_at']}"
+                                f"Время закрытия: {item['closed_at']}"
                         )
 
-                        await send_message(message)
-                        print(message)
+                            await send_message(message)
+                            print(message)
 
-                except Exception:
-                    logger.exception("Ошибка проверки истории сигналов")
+                    except Exception:
+                        logger.exception(
+                            "Ошибка проверки истории сигналов"
+                        )
 
-                # Отдельная проверка виртуальной SPOT-позиции.
-                try:
-                    closed_trade = await check_spot_position()
+                    # Независимая проверка виртуальной SPOT-позиции.
+                    try:
+                        closed_trade = await check_spot_position(
+                            trade_candles
+                        )
 
-                    if closed_trade:
-                        await notify_closed_position(closed_trade)
-                        print_portfolio_statistics()
+                        if closed_trade:
+                            await notify_closed_position(closed_trade)
+                            print_portfolio_statistics()
 
-                except Exception:
-                    logger.exception("Ошибка проверки виртуальной позиции")
+                    except Exception:
+                        logger.exception(
+                            "Ошибка проверки виртуальной позиции"
+                        )
+
+                next_trade_check = (
+                    time.monotonic() + TRADE_CHECK_INTERVAL
+                )
 
                 next_trade_check = (
                     time.monotonic() + TRADE_CHECK_INTERVAL
