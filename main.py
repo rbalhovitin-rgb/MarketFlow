@@ -249,15 +249,23 @@ async def analyze():
 
         # Записываем только успешно выполненную виртуальную покупку.
     if buy_result and buy_result.get("status") == "BOUGHT":
-        await asyncio.to_thread(
-            record_signal,
-            SYMBOL,
-            "BUY",
-            levels["entry"],
-            levels["sl"],
-            levels["tp"],
-            levels["rr"],
-        )
+        try:
+            await asyncio.to_thread(
+                record_signal,
+                SYMBOL,
+                "BUY",
+                levels["entry"],
+                levels["sl"],
+                levels["tp"],
+                levels["rr"],
+            )
+        except Exception:
+            logger.exception(
+                "Виртуальная покупка выполнена, "
+                "но не удалось записать сигнал в историю. "
+                "ID сделки: %s",
+                buy_result.get("trade_id"),
+            )
 
     wallet = await asyncio.to_thread(get_wallet)
 

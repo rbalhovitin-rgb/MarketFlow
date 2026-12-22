@@ -63,6 +63,9 @@ def test_start_telegram_bot_cleans_up_if_polling_fails(monkeypatch):
     # Имитируем частично запущенное приложение.
     application.running = True
     application.updater.running = True
+    application.updater.stop = AsyncMock()
+    application.stop = AsyncMock()
+    application.shutdown = AsyncMock()
 
     builder = MagicMock()
     builder.token.return_value = builder
