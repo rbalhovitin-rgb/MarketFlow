@@ -158,7 +158,10 @@ def buy_spot(
 
     # Stop Loss должен находиться ниже цены покупки.
     if stop_loss is not None:
-        stop_loss = float(stop_loss)
+        stop_loss = _to_finite_float(
+            stop_loss,
+            "Stop Loss",
+        )
         if not math.isfinite(stop_loss) or not 0 < stop_loss < price:
             raise ValueError(
                 "Для SPOT Stop Loss должен быть конечным числом ниже цены покупки."
@@ -166,7 +169,10 @@ def buy_spot(
 
     # Take Profit должен находиться выше цены покупки.
     if take_profit is not None:
-        take_profit = float(take_profit)
+        take_profit = _to_finite_float(
+            take_profit,
+            "Take Profit",
+        )
         if not math.isfinite(take_profit) or take_profit <= price:
             raise ValueError(
                 "Для SPOT Take Profit должен быть конечным числом выше цены покупки."
@@ -185,7 +191,13 @@ def buy_spot(
         if existing:
             return {"status": "SKIPPED", "reason": "Уже есть открытая позиция.", "trade_id": existing["id"]}
 
-        balance = float(wallet["usdt_balance"])
+        balance = _to_finite_float(
+            wallet["usdt_balance"],
+            "Баланс USDT",
+        )
+
+        if balance < 0:
+            raise ValueError("Баланс USDT не может быть отрицательным.")
         if balance + 1e-9 < budget:
             return {"status": "SKIPPED", "reason": "Недостаточно свободных USDT."}
 
@@ -200,10 +212,19 @@ def buy_spot(
 
         if not math.isfinite(buy_fee) or buy_fee < 0:
             raise ValueError("Некорректная комиссия покупки.")
-        conn.execute(
-            "UPDATE wallet SET usdt_balance = usdt_balance - ? WHERE id = 1",
-            (budget,)
+        cursor_update = conn.execute(
+            """
+            UPDATE wallet
+            SET usdt_balance = usdt_balance - ?
+            WHERE id = 1 AND usdt_balance >= ?
+            """,
+            (budget, budget),
         )
+
+        if cursor_update.rowcount != 1:
+            raise RuntimeError(
+                "Не удалось безопасно списать средства с виртуального кошелька."
+            )
         cursor = conn.execute("""
             INSERT INTO spot_trades (
                 symbol, status, quote_spent, base_quantity, entry_price,
@@ -247,10 +268,35 @@ def sell_open_position(price, reason="MANUAL", fee_rate=DEFAULT_FEE_RATE, db_pat
         if trade is None:
             return {"status": "NO_POSITION", "reason": "Открытой позиции нет."}
 
-        gross_proceeds = float(trade["base_quantity"]) * price
+        base_quantity = _to_finite_float(
+            trade["base_quantity"],
+            "Количество монет в позиции",
+        )
+
+        quote_spent = _to_finite_float(
+            trade["quote_spent"],
+            "Сумма покупки",
+        )
+
+        if base_quantity <= 0 or quote_spent <= 0:
+            raise ValueError("Некорректные данные открытой позиции.")
+
+        gross_proceeds = base_quantity * price
         sell_fee = gross_proceeds * fee_rate
         net_proceeds = gross_proceeds - sell_fee
-        pnl = net_proceeds - float(trade["quote_spent"])
+        pnl = net_proceeds - quote_spent
+
+        if not all(
+            math.isfinite(value)
+            for value in (gross_proceeds, sell_fee, net_proceeds, pnl)
+        ):
+            raise ValueError("Переполнение или некорректный результат продажи.")
+
+        if gross_proceeds <= 0 or net_proceeds <= 0:
+            raise ValueError("Некорректная сумма продажи.")
+
+        if sell_fee < 0:
+            raise ValueError("Некорректная комиссия продажи.")
         if not all(
             math.isfinite(value)
             for value in (gross_proceeds, sell_fee, net_proceeds, pnl)
@@ -263,16 +309,38 @@ def sell_open_position(price, reason="MANUAL", fee_rate=DEFAULT_FEE_RATE, db_pat
         if sell_fee < 0:
             raise ValueError("Некорректная комиссия продажи.")
 
-        conn.execute(
-            "UPDATE wallet SET usdt_balance = usdt_balance + ? WHERE id = 1",
-            (net_proceeds,)
+        wallet_update = conn.execute(
+            """
+            UPDATE wallet
+            SET usdt_balance = usdt_balance + ?
+            WHERE id = 1
+            """,
+            (net_proceeds,),
         )
-        conn.execute("""
+
+        if wallet_update.rowcount != 1:
+            raise RuntimeError(
+                "Не удалось безопасно пополнить виртуальный кошелёк."
+            )
+
+        trade_update = conn.execute(
+            """
             UPDATE spot_trades
-            SET status = 'CLOSED', exit_price = ?, sell_fee = ?, pnl = ?,
-                close_reason = ?, closed_at = ?
-            WHERE id = ?
-        """, (price, sell_fee, pnl, str(reason), _now(), trade["id"]))
+            SET status = 'CLOSED',
+                exit_price = ?,
+                sell_fee = ?,
+                pnl = ?,
+                close_reason = ?,
+                closed_at = ?
+            WHERE id = ? AND status = 'OPEN'
+            """,
+            (price, sell_fee, pnl, str(reason), _now(), trade["id"]),
+        )
+
+        if trade_update.rowcount != 1:
+            raise RuntimeError(
+                "Не удалось закрыть открытую сделку."
+            )
 
         return {
             "status": "SOLD",

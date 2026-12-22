@@ -1,6 +1,7 @@
 
 import os
 import tempfile
+import sqlite3
 
 import pytest
 
@@ -504,3 +505,50 @@ def test_init_portfolio_does_not_reset_existing_balance(tmp_path):
     assert wallet_after["btc_quantity"] == pytest.approx(
         wallet_before["btc_quantity"]
     )
+
+def test_sell_open_position_rolls_back_if_trade_closing_fails(tmp_path):
+    db_path = tmp_path / "test_portfolio.db"
+
+    init_portfolio(initial_balance=1000, db_path=db_path)
+
+    buy_result = buy_spot(
+        symbol="BTCUSDT",
+        price=50000,
+        budget=100,
+        db_path=db_path,
+    )
+
+    assert buy_result["status"] == "BOUGHT"
+
+    balance_before = get_wallet(db_path=db_path)["usdt_balance"]
+
+    # Создаём искусственную ошибку при закрытии сделки.
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("""
+            CREATE TRIGGER reject_trade_closing
+            BEFORE UPDATE OF status ON spot_trades
+            WHEN NEW.status = 'CLOSED'
+            BEGIN
+                SELECT RAISE(ABORT, 'Test closing error');
+            END;
+        """)
+
+    # Продажа должна завершиться ошибкой.
+    with pytest.raises(sqlite3.IntegrityError):
+        sell_open_position(
+            price=55000,
+            db_path=db_path,
+        )
+
+    # Баланс должен остаться прежним.
+    balance_after = get_wallet(db_path=db_path)["usdt_balance"]
+    assert balance_after == balance_before
+
+    # Позиция должна остаться открытой.
+    with sqlite3.connect(db_path) as conn:
+        status = conn.execute(
+            "SELECT status FROM spot_trades WHERE id = ?",
+            (buy_result["trade_id"],),
+        ).fetchone()[0]
+
+    assert status == "OPEN"
