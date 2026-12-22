@@ -332,7 +332,9 @@ def consume_analysis_request():
 # ЗАПУСК TELEGRAM
 # ==========================================
 
+
 async def start_telegram_bot():
+    """Запускает Telegram и очищает ресурсы при ошибке запуска."""
 
     application = (
         Application.builder()
@@ -348,17 +350,34 @@ async def start_telegram_bot():
         CallbackQueryHandler(button_handler)
     )
 
-    await application.initialize()
-    await application.start()
-    await application.updater.start_polling()
+    try:
+        await application.initialize()
+        await application.start()
+        await application.updater.start_polling()
 
-    print("✅ Telegram управление подключено!")
+        print("✅ Telegram управление подключено!")
 
-    return application
+        return application
+
+    except BaseException:
+        # Если запуск прервался, освобождаем уже запущенные ресурсы.
+        try:
+            await stop_telegram_bot(application)
+        except BaseException:
+            pass
+
+        raise
 
 
 async def stop_telegram_bot(application):
+    """Корректно останавливает запущенное Telegram-приложение."""
 
-    await application.updater.stop()
-    await application.stop()
+    updater = application.updater
+
+    if updater is not None and updater.running:
+        await updater.stop()
+
+    if application.running:
+        await application.stop()
+
     await application.shutdown()
