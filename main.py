@@ -176,6 +176,35 @@ async def check_signal_history(candles=None):
 
     return closed_signals
 
+async def safe_send_message(message):
+    """Отправляет сообщение, не останавливая работу MarketFlow при сбое Telegram."""
+
+    try:
+        await send_message(message)
+        return True
+
+    except Exception:
+        logger.exception(
+            "Не удалось отправить сообщение в Telegram. "
+            "Основная работа MarketFlow продолжается."
+        )
+        return False
+
+async def start_telegram_safely():
+    """Запускает Telegram, не останавливая MarketFlow при ошибке."""
+
+    try:
+        application = await start_telegram_bot()
+        print("Telegram подключён!")
+        return application
+
+    except Exception:
+        logger.exception(
+            "Не удалось подключить Telegram. "
+            "MarketFlow продолжит работу без Telegram."
+        )
+        return None
+
 async def notify_closed_position(trade):
     reason_text = {
         "STOP_LOSS": "🔴 STOP LOSS",
@@ -194,7 +223,7 @@ async def notify_closed_position(trade):
         f"ID сделки: {trade['trade_id']}"
         + portfolio_summary()
     )
-    await send_message(message)
+    await safe_send_message(message)
     print(message)
 
 
@@ -460,8 +489,7 @@ async def main():
     print("=" * 58)
 
     try:
-        telegram_app = await start_telegram_bot()
-        print("Telegram подключён!")
+        telegram_app = await start_telegram_safely()
 
         while True:
             monitoring_enabled, _ = get_control_state()
@@ -517,7 +545,7 @@ async def main():
                                 f"Время закрытия: {item['closed_at']}"
                         )
 
-                            await send_message(message)
+                            await safe_send_message(message)
                             print(message)
 
                     except Exception:
@@ -540,13 +568,8 @@ async def main():
                             "Ошибка проверки виртуальной позиции"
                         )
 
-                next_trade_check = (
-                    time.monotonic() + TRADE_CHECK_INTERVAL
-                )
+                next_trade_check = time.monotonic() + TRADE_CHECK_INTERVAL
 
-                next_trade_check = (
-                    time.monotonic() + TRADE_CHECK_INTERVAL
-                )
 
             should_scan = manual_request or (
                 monitoring_enabled and current_time >= next_scan
@@ -565,8 +588,8 @@ async def main():
                 signal = data["signal"]
 
                 if manual_request:
-                    await send_message(create_message(data))
-                    print("Ручной анализ отправлен в Telegram.")
+                    await safe_send_message(create_message(data))
+                    print("Ручной анализ обработан.")
                 elif monitoring_enabled:
                     if signal in ("BUY", "SELL") and signal != last_sent_signal:
                         message = (
@@ -579,7 +602,7 @@ async def main():
                         if signal == "WAIT":
                             last_sent_signal = None
 
-                    await send_message(message)
+                    await safe_send_message(message)
                     print("Плановый анализ отправлен в Telegram.")
 
                 print("Следующий анализ через 5 минут.")

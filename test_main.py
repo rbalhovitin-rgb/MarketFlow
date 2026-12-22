@@ -1,9 +1,11 @@
 
 import asyncio
+from unittest.mock import AsyncMock
 
 import pandas as pd
 
 import main
+marketflow_main = main
 
 
 def test_check_signal_history_returns_closed_signals(monkeypatch):
@@ -181,3 +183,72 @@ def test_check_spot_position_reuses_provided_candles(monkeypatch):
     )
 
     assert result == expected
+
+def test_safe_send_message_success(monkeypatch):
+    send_message = AsyncMock(return_value=True)
+    monkeypatch.setattr(
+        marketflow_main,
+        "send_message",
+        send_message,
+    )
+
+    result = asyncio.run(
+        marketflow_main.safe_send_message("Тест")
+    )
+
+    assert result is True
+    send_message.assert_awaited_once_with("Тест")
+
+
+def test_safe_send_message_handles_telegram_error(monkeypatch):
+    send_message = AsyncMock(
+        side_effect=ConnectionError("Telegram недоступен")
+    )
+    monkeypatch.setattr(
+        marketflow_main,
+        "send_message",
+        send_message,
+    )
+
+    result = asyncio.run(
+        marketflow_main.safe_send_message("Тест")
+    )
+
+    assert result is False
+    send_message.assert_awaited_once_with("Тест")
+
+def test_start_telegram_safely_success(monkeypatch):
+    application = object()
+    start_bot = AsyncMock(return_value=application)
+
+    monkeypatch.setattr(
+        marketflow_main,
+        "start_telegram_bot",
+        start_bot,
+    )
+
+    result = asyncio.run(
+        marketflow_main.start_telegram_safely()
+    )
+
+    assert result is application
+    start_bot.assert_awaited_once()
+
+
+def test_start_telegram_safely_handles_connection_error(monkeypatch):
+    start_bot = AsyncMock(
+        side_effect=ConnectionError("Telegram недоступен")
+    )
+
+    monkeypatch.setattr(
+        marketflow_main,
+        "start_telegram_bot",
+        start_bot,
+    )
+
+    result = asyncio.run(
+        marketflow_main.start_telegram_safely()
+    )
+
+    assert result is None
+    start_bot.assert_awaited_once()
