@@ -142,6 +142,7 @@ async def check_spot_position(candles=None):
             check_position_exit,
             float(candle["high"]),
             float(candle["low"]),
+            fee_rate=FEE_RATE,
         )
 
         if result and result.get("status") == "SOLD":

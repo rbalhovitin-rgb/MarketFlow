@@ -175,7 +175,7 @@ def test_check_spot_position_reuses_provided_candles(monkeypatch):
     monkeypatch.setattr(
         main,
         "check_position_exit",
-        lambda high, low: expected,
+        lambda high, low, fee_rate: expected,
     )
 
     result = asyncio.run(

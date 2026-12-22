@@ -17,6 +17,23 @@ def _now():
     return datetime.now(timezone.utc).isoformat()
 
 
+def _to_finite_float(value, name):
+    """Безопасно преобразует значение в конечное число."""
+
+    if isinstance(value, bool):
+        raise ValueError(f"{name} должно быть числом")
+
+    try:
+        result = float(value)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError(f"{name} должно быть числом") from None
+
+    if not math.isfinite(result):
+        raise ValueError(f"{name} должно быть конечным числом")
+
+    return result
+
+
 @contextmanager
 def _connect(db_path=DB_NAME):
     folder = os.path.dirname(db_path)
@@ -34,7 +51,10 @@ def _connect(db_path=DB_NAME):
 
 def init_portfolio(initial_balance=1000.0, db_path=DB_NAME):
     """Создаёт виртуальный кошелёк один раз; повторный запуск не сбрасывает баланс."""
-    initial_balance = float(initial_balance)
+    initial_balance = _to_finite_float(
+        initial_balance,
+        "Начальный баланс",
+    )
 
     if not math.isfinite(initial_balance) or initial_balance <= 0:
         raise ValueError(
@@ -113,9 +133,9 @@ def buy_spot(
     fee_rate=DEFAULT_FEE_RATE, db_path=DB_NAME
 ):
     """Виртуально покупает монету на budget USDT, включая комиссию покупки."""
-    price = float(price)
-    budget = float(budget)
-    fee_rate = float(fee_rate)
+    price = _to_finite_float(price, "Цена")
+    budget = _to_finite_float(budget, "Бюджет")
+    fee_rate = _to_finite_float(fee_rate, "Комиссия")
 
     if not isinstance(symbol, str) or not symbol.strip():
         raise ValueError("Название торговой пары не может быть пустым.")
@@ -172,6 +192,14 @@ def buy_spot(
         buy_fee = budget * fee_rate
         net_quote = budget - buy_fee
         quantity = net_quote / price
+        if not all(
+            math.isfinite(value) and value > 0
+            for value in (net_quote, quantity)
+        ):
+            raise ValueError("Некорректный результат расчёта покупки.")
+
+        if not math.isfinite(buy_fee) or buy_fee < 0:
+            raise ValueError("Некорректная комиссия покупки.")
         conn.execute(
             "UPDATE wallet SET usdt_balance = usdt_balance - ? WHERE id = 1",
             (budget,)
@@ -201,8 +229,8 @@ def buy_spot(
 
 def sell_open_position(price, reason="MANUAL", fee_rate=DEFAULT_FEE_RATE, db_path=DB_NAME):
     """Виртуально продаёт всю открытую позицию по текущей цене."""
-    price = float(price)
-    fee_rate = float(fee_rate)
+    price = _to_finite_float(price, "Цена продажи")
+    fee_rate = _to_finite_float(fee_rate, "Комиссия")
     if not math.isfinite(price) or not math.isfinite(fee_rate):
         raise ValueError("Цена продажи и комиссия должны быть конечными числами.")
     if price <= 0:
@@ -223,6 +251,17 @@ def sell_open_position(price, reason="MANUAL", fee_rate=DEFAULT_FEE_RATE, db_pat
         sell_fee = gross_proceeds * fee_rate
         net_proceeds = gross_proceeds - sell_fee
         pnl = net_proceeds - float(trade["quote_spent"])
+        if not all(
+            math.isfinite(value)
+            for value in (gross_proceeds, sell_fee, net_proceeds, pnl)
+        ):
+            raise ValueError("Переполнение или некорректный результат продажи.")
+
+        if gross_proceeds <= 0 or net_proceeds <= 0:
+            raise ValueError("Некорректная сумма продажи.")
+
+        if sell_fee < 0:
+            raise ValueError("Некорректная комиссия продажи.")
 
         conn.execute(
             "UPDATE wallet SET usdt_balance = usdt_balance + ? WHERE id = 1",
@@ -250,18 +289,26 @@ def sell_open_position(price, reason="MANUAL", fee_rate=DEFAULT_FEE_RATE, db_pat
 
 
 
-def check_position_exit(high, low, db_path=DB_NAME):
+def check_position_exit(
+    high,
+    low,
+    fee_rate=DEFAULT_FEE_RATE,
+    db_path=DB_NAME,
+):
     """Проверяет диапазон свечи; если SL и TP задеты вместе, выбирает SL."""
-    high = float(high)
-    low = float(low)
+
+    high = _to_finite_float(high, "High")
+    low = _to_finite_float(low, "Low")
+    fee_rate = _to_finite_float(fee_rate, "Комиссия")
 
     if not math.isfinite(high) or not math.isfinite(low):
-        raise ValueError(
-            "High и low должны быть конечными числами."
-        )
+        raise ValueError("High и low должны быть конечными числами.")
 
     if high <= 0 or low <= 0 or low > high:
         raise ValueError("Некорректные значения high/low.")
+
+    if not math.isfinite(fee_rate) or not 0 <= fee_rate < 1:
+        raise ValueError("Некорректная комиссия.")
 
     with _connect(db_path) as conn:
         trade = conn.execute("""
@@ -278,12 +325,33 @@ def check_position_exit(high, low, db_path=DB_NAME):
     tp = float(trade["take_profit"])
 
     if low <= sl:
-        return sell_open_position(sl, reason="STOP_LOSS", db_path=db_path)
+        return sell_open_position(
+            sl,
+            reason="STOP_LOSS",
+            fee_rate=fee_rate,
+            db_path=db_path,
+        )
+
     if high >= tp:
-        return sell_open_position(tp, reason="TAKE_PROFIT", db_path=db_path)
+        return sell_open_position(
+            tp,
+            reason="TAKE_PROFIT",
+            fee_rate=fee_rate,
+            db_path=db_path,
+        )
+
     return None
 
+
 def get_trade_history(limit=20, db_path=DB_NAME):
+    """Возвращает историю сделок в порядке от новых к старым."""
+
+    if isinstance(limit, bool) or not isinstance(limit, int):
+        raise ValueError("Лимит истории должен быть целым числом.")
+
+    if limit < 1:
+        raise ValueError("Лимит истории должен быть больше нуля.")
+
     with _connect(db_path) as conn:
         rows = conn.execute("""
             SELECT id, symbol, status, quote_spent, base_quantity,
@@ -291,8 +359,10 @@ def get_trade_history(limit=20, db_path=DB_NAME):
                    buy_fee, sell_fee, pnl, close_reason, created_at, closed_at
             FROM spot_trades
             ORDER BY id DESC LIMIT ?
-        """, (int(limit),)).fetchall()
+        """, (limit,)).fetchall()
+
         return [dict(row) for row in rows]
+
 
 
 if __name__ == "__main__":
