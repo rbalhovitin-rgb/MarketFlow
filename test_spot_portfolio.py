@@ -552,3 +552,41 @@ def test_sell_open_position_rolls_back_if_trade_closing_fails(tmp_path):
         ).fetchone()[0]
 
     assert status == "OPEN"
+
+def test_buy_spot_rolls_back_if_trade_insert_fails(tmp_path):
+    db_path = tmp_path / "test_portfolio.db"
+
+    init_portfolio(initial_balance=1000, db_path=db_path)
+
+    balance_before = get_wallet(db_path=db_path)["usdt_balance"]
+
+    # Искусственно запрещаем добавление сделки.
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("""
+            CREATE TRIGGER reject_trade_insert
+            BEFORE INSERT ON spot_trades
+            BEGIN
+                SELECT RAISE(ABORT, 'Test insert error');
+            END;
+        """)
+
+    # Покупка должна завершиться ошибкой.
+    with pytest.raises(sqlite3.IntegrityError):
+        buy_spot(
+            symbol="BTCUSDT",
+            price=50000,
+            budget=100,
+            db_path=db_path,
+        )
+
+    # Деньги не должны списаться.
+    balance_after = get_wallet(db_path=db_path)["usdt_balance"]
+    assert balance_after == balance_before
+
+    # Сделка не должна появиться.
+    with sqlite3.connect(db_path) as conn:
+        count = conn.execute(
+            "SELECT COUNT(*) FROM spot_trades"
+        ).fetchone()[0]
+
+    assert count == 0
