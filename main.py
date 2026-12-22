@@ -544,6 +544,9 @@ async def main():
 
 if __name__ == "__main__":
     try:
-        asyncio.run(main())
+        asyncio.run(
+            main(),
+            loop_factory=asyncio.SelectorEventLoop,
+        )
     except KeyboardInterrupt:
         print("\nБот остановлен пользователем.")
