@@ -390,3 +390,109 @@ def test_round_trip_at_same_price_loses_only_fees():
 
         assert wallet["open_positions"] == 0
         assert wallet["usdt_balance"] == pytest.approx(999.8001)
+
+@pytest.mark.parametrize(
+    "limit",
+    [True, False, 0, -1, 10.5, "10", None],
+)
+def test_get_trade_history_rejects_invalid_limit(limit):
+    with pytest.raises(ValueError):
+        get_trade_history(limit=limit)
+
+
+@pytest.mark.parametrize(
+    "price,budget,fee_rate",
+    [
+        (None, 100, 0.001),
+        ("abc", 100, 0.001),
+        (True, 100, 0.001),
+        (50000, None, 0.001),
+        (50000, True, 0.001),
+        (50000, 100, None),
+        (50000, 100, True),
+    ],
+)
+def test_buy_spot_rejects_invalid_numeric_values(
+    price, budget, fee_rate
+):
+    with pytest.raises(ValueError):
+        buy_spot(
+            symbol="BTCUSDT",
+            price=price,
+            budget=budget,
+            stop_loss=49000,
+            take_profit=52000,
+            fee_rate=fee_rate,
+        )
+
+
+@pytest.mark.parametrize(
+    "price,fee_rate",
+    [
+        (None, 0.001),
+        ("abc", 0.001),
+        (True, 0.001),
+        (50000, None),
+        (50000, True),
+        (50000, float("nan")),
+        (50000, float("inf")),
+    ],
+)
+def test_sell_open_position_rejects_invalid_numeric_values(
+    price, fee_rate
+):
+    with pytest.raises(ValueError):
+        sell_open_position(
+            price=price,
+            fee_rate=fee_rate,
+        )
+
+
+@pytest.mark.parametrize(
+    "high,low,fee_rate",
+    [
+        (None, 49000, 0.001),
+        (52000, None, 0.001),
+        ("abc", 49000, 0.001),
+        (True, 49000, 0.001),
+        (52000, 49000, None),
+        (52000, 49000, True),
+        (52000, 49000, float("nan")),
+        (52000, 49000, float("inf")),
+    ],
+)
+def test_check_position_exit_rejects_invalid_values(
+    high, low, fee_rate
+):
+    with pytest.raises(ValueError):
+        check_position_exit(
+            high=high,
+            low=low,
+            fee_rate=fee_rate,
+        )
+
+
+@pytest.mark.parametrize(
+    "initial_balance",
+    [
+        None,
+        "abc",
+        True,
+        False,
+        0,
+        -100,
+        float("nan"),
+        float("inf"),
+        float("-inf"),
+    ],
+)
+def test_init_portfolio_rejects_invalid_initial_balance(
+    initial_balance, tmp_path
+):
+    db_path = tmp_path / "invalid_balance.db"
+
+    with pytest.raises(ValueError):
+        init_portfolio(
+            initial_balance=initial_balance,
+            db_path=db_path,
+        )
