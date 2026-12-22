@@ -176,3 +176,26 @@ def test_send_message_does_not_retry_bad_request(monkeypatch):
 
     assert bot.send_message.await_count == 1
     sleep.assert_not_awaited()
+
+def test_send_message_stops_after_three_rate_limits(monkeypatch):
+    bot = MagicMock()
+    bot.__aenter__ = AsyncMock(return_value=bot)
+    bot.__aexit__ = AsyncMock(return_value=False)
+    bot.send_message = AsyncMock(
+        side_effect=RetryAfter(3)
+    )
+
+    monkeypatch.setattr(
+        telegram_bot,
+        "Bot",
+        MagicMock(return_value=bot),
+    )
+
+    sleep = AsyncMock()
+    monkeypatch.setattr(telegram_bot.asyncio, "sleep", sleep)
+
+    with pytest.raises(RetryAfter):
+        asyncio.run(telegram_bot.send_message("Тест"))
+
+    assert bot.send_message.await_count == 3
+    sleep.assert_has_awaits([call(3.0), call(3.0)])
