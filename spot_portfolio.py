@@ -35,8 +35,11 @@ def _connect(db_path=DB_NAME):
 def init_portfolio(initial_balance=1000.0, db_path=DB_NAME):
     """Создаёт виртуальный кошелёк один раз; повторный запуск не сбрасывает баланс."""
     initial_balance = float(initial_balance)
-    if initial_balance <= 0:
-        raise ValueError("Начальный баланс должен быть больше нуля.")
+
+    if not math.isfinite(initial_balance) or initial_balance <= 0:
+        raise ValueError(
+            "Начальный баланс должен быть конечным числом больше нуля."
+        )
 
     with _connect(db_path) as conn:
         conn.execute("""
@@ -251,6 +254,12 @@ def check_position_exit(high, low, db_path=DB_NAME):
     """Проверяет диапазон свечи; если SL и TP задеты вместе, выбирает SL."""
     high = float(high)
     low = float(low)
+
+    if not math.isfinite(high) or not math.isfinite(low):
+        raise ValueError(
+            "High и low должны быть конечными числами."
+        )
+
     if high <= 0 or low <= 0 or low > high:
         raise ValueError("Некорректные значения high/low.")
 

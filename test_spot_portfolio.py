@@ -10,6 +10,7 @@ from spot_portfolio import (
     buy_spot,
     sell_open_position,
     get_trade_history,
+    check_position_exit,
 )
 
 
@@ -318,3 +319,42 @@ def test_failed_sell_does_not_change_portfolio():
 
         assert wallet_after == wallet_before
         assert history_after == history_before
+
+@pytest.mark.parametrize(
+    "initial_balance",
+    [
+        0,
+        -100,
+        float("nan"),
+        float("inf"),
+        float("-inf"),
+    ],
+)
+def test_init_portfolio_rejects_invalid_initial_balance(initial_balance):
+    with tempfile.TemporaryDirectory() as folder:
+        db_path = os.path.join(folder, "test_spot.db")
+
+        with pytest.raises(ValueError):
+            init_portfolio(initial_balance, db_path=db_path)
+
+
+@pytest.mark.parametrize(
+    "high, low",
+    [
+        (float("nan"), 100),
+        (float("inf"), 100),
+        (float("-inf"), 100),
+        (100, float("nan")),
+        (100, float("inf")),
+        (100, float("-inf")),
+        (0, 0),
+        (-1, -2),
+        (90, 100),
+    ],
+)
+def test_check_position_exit_rejects_invalid_candle_values(high, low):
+    with tempfile.TemporaryDirectory() as folder:
+        db_path = create_test_db(folder)
+
+        with pytest.raises(ValueError):
+            check_position_exit(high, low, db_path=db_path)
