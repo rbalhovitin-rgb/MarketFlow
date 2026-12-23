@@ -1,5 +1,6 @@
 import os
 import sqlite3
+import math
 from contextlib import contextmanager
 from datetime import datetime, timezone
 
@@ -113,16 +114,40 @@ def buy_spot(
     budget = float(budget)
     fee_rate = float(fee_rate)
 
+    if not isinstance(symbol, str) or not symbol.strip():
+        raise ValueError("Название торговой пары не может быть пустым.")
+
+    symbol = symbol.strip().upper()
+
+    if not all(math.isfinite(value) for value in (price, budget, fee_rate)):
+        raise ValueError("Цена, бюджет и комиссия должны быть конечными числами.")
     if price <= 0 or budget <= 0:
         raise ValueError("Цена и сумма покупки должны быть больше нуля.")
+
     if not 0 <= fee_rate < 1:
         raise ValueError("Комиссия должна быть от 0 до 1 (доля, не проценты).")
-    if stop_loss is not None and not 0 < float(stop_loss) < price:
-        raise ValueError("Для SPOT Stop Loss должен быть ниже цены покупки.")
-    if take_profit is not None and float(take_profit) <= price:
-        raise ValueError("Для SPOT Take Profit должен быть выше цены покупки.")
+
+    # Stop Loss и Take Profit должны задаваться вместе.
     if (stop_loss is None) != (take_profit is None):
-        raise ValueError("Нужно задать оба уровня: Stop Loss и Take Profit.")
+        raise ValueError(
+            "Нужно указать одновременно Stop Loss и Take Profit."
+        )
+
+    # Stop Loss должен находиться ниже цены покупки.
+    if stop_loss is not None:
+        stop_loss = float(stop_loss)
+        if not math.isfinite(stop_loss) or not 0 < stop_loss < price:
+            raise ValueError(
+                "Для SPOT Stop Loss должен быть конечным числом ниже цены покупки."
+            )
+
+    # Take Profit должен находиться выше цены покупки.
+    if take_profit is not None:
+        take_profit = float(take_profit)
+        if not math.isfinite(take_profit) or take_profit <= price:
+            raise ValueError(
+                "Для SPOT Take Profit должен быть конечным числом выше цены покупки."
+            )
 
     with _connect(db_path) as conn:
         wallet = conn.execute(
@@ -175,6 +200,8 @@ def sell_open_position(price, reason="MANUAL", fee_rate=DEFAULT_FEE_RATE, db_pat
     """Виртуально продаёт всю открытую позицию по текущей цене."""
     price = float(price)
     fee_rate = float(fee_rate)
+    if not math.isfinite(price) or not math.isfinite(fee_rate):
+        raise ValueError("Цена продажи и комиссия должны быть конечными числами.")
     if price <= 0:
         raise ValueError("Цена продажи должна быть больше нуля.")
     if not 0 <= fee_rate < 1:
