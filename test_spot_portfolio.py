@@ -269,3 +269,52 @@ def test_sell_rejects_non_finite_price(price):
 
         with pytest.raises(ValueError):
             sell_open_position(price=price, db_path=db_path)
+def test_failed_buy_does_not_change_portfolio():
+    with tempfile.TemporaryDirectory() as folder:
+        db_path = create_test_db(folder)
+
+        wallet_before = get_wallet(db_path=db_path)
+        history_before = get_trade_history(db_path=db_path)
+
+        with pytest.raises(ValueError):
+            buy_spot(
+                "BTCUSDT",
+                price=50000,
+                budget=100,
+                stop_loss=51000,
+                take_profit=52000,
+                db_path=db_path,
+            )
+
+        wallet_after = get_wallet(db_path=db_path)
+        history_after = get_trade_history(db_path=db_path)
+
+        assert wallet_after == wallet_before
+        assert history_after == history_before
+
+
+def test_failed_sell_does_not_change_portfolio():
+    with tempfile.TemporaryDirectory() as folder:
+        db_path = create_test_db(folder)
+
+        buy_spot(
+            "BTCUSDT",
+            price=50000,
+            budget=100,
+            db_path=db_path,
+        )
+
+        wallet_before = get_wallet(db_path=db_path)
+        history_before = get_trade_history(db_path=db_path)
+
+        with pytest.raises(ValueError):
+            sell_open_position(
+                price=float("nan"),
+                db_path=db_path,
+            )
+
+        wallet_after = get_wallet(db_path=db_path)
+        history_after = get_trade_history(db_path=db_path)
+
+        assert wallet_after == wallet_before
+        assert history_after == history_before
