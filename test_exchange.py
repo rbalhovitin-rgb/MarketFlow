@@ -144,3 +144,27 @@ def test_get_price_rejects_invalid_price(monkeypatch, price):
 
     with pytest.raises(ValueError, match="Некорректная цена"):
         exchange.get_price("BTCUSDT")
+@pytest.mark.parametrize(
+    "response",
+    [
+        None,
+        {},
+        {"result": None},
+        {"result": {"list": None}},
+        {"result": {"list": "invalid"}},
+        {"result": {"list": ["invalid"]}},
+        {"result": {"list": [None]}},
+        {"result": {"list": [{}]}},
+    ],
+)
+def test_get_price_rejects_malformed_response(monkeypatch, response):
+    exchange = Exchange.__new__(Exchange)
+
+    class FakeSession:
+        def get_tickers(self, **kwargs):
+            return response
+
+    monkeypatch.setattr(exchange, "session", FakeSession(), raising=False)
+
+    with pytest.raises(ValueError):
+        exchange.get_price("BTCUSDT")

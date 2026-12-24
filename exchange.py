@@ -26,7 +26,7 @@ class Exchange:
             force_retry=True,
             max_retries=3,
             retry_delay=3,
-        )
+                )
 
     def get_price(self, symbol):
         result = self.session.get_tickers(
@@ -34,10 +34,21 @@ class Exchange:
             symbol=symbol
         )
 
-        items = result.get("result", {}).get("list", [])
+        if not isinstance(result, dict):
+            raise ValueError(f"Некорректный ответ Bybit для {symbol}")
 
-        if not items:
+        result_data = result.get("result")
+
+        if not isinstance(result_data, dict):
+            raise ValueError(f"Некорректный ответ Bybit для {symbol}")
+
+        items = result_data.get("list")
+
+        if not isinstance(items, list) or not items:
             raise ValueError(f"Bybit не вернул цену для {symbol}")
+
+        if not isinstance(items[0], dict):
+            raise ValueError(f"Некорректная цена для {symbol}")
 
         try:
             price = float(items[0]["lastPrice"])
@@ -52,6 +63,7 @@ class Exchange:
             )
 
         return price
+
 
     def get_candles(self, symbol, interval="60", limit=200):
         result = self.session.get_kline(
