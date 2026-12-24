@@ -46,10 +46,14 @@ def test_buy_spot():
         assert result["status"] == "BOUGHT"
         assert result["symbol"] == "BTCUSDT"
         assert result["btc_quantity"] > 0
+        assert result["spent_usdt"] == pytest.approx(100)
+        assert result["buy_fee"] == pytest.approx(0.1)
+        assert result["btc_quantity"] == pytest.approx(0.001998)
 
         wallet = get_wallet(db_path=db_path)
         assert wallet["open_positions"] == 1
         assert wallet["usdt_balance"] == pytest.approx(900)
+        assert wallet["btc_quantity"] == pytest.approx(0.001998)
 
 
 def test_duplicate_buy_is_rejected():
