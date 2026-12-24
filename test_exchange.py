@@ -606,3 +606,74 @@ def test_get_top_spot_symbols_loads_multiple_pages(monkeypatch):
         "BTCUSDT",
         "ETHUSDT",
     }
+def test_get_top_spot_symbols_rejects_repeated_pagination_cursor(
+    monkeypatch,
+):
+    exchange = Exchange.__new__(Exchange)
+
+    requests = []
+
+    class FakeSession:
+        def get_instruments_info(self, **kwargs):
+            requests.append(kwargs.get("cursor"))
+
+            return {
+                "result": {
+                    "list": [],
+                    "nextPageCursor": "page2",
+                }
+            }
+
+        def get_tickers(self, **kwargs):
+            raise AssertionError(
+                "Запрос тикеров не должен выполняться"
+            )
+
+    monkeypatch.setattr(
+        exchange, "session", FakeSession(), raising=False
+    )
+
+    with pytest.raises(
+        ValueError,
+        match="повторяющийся курсор",
+    ):
+        exchange.get_top_spot_symbols()
+
+    assert requests == [None, "page2"]
+@pytest.mark.parametrize(
+    "cursor",
+    [
+        123,
+        [],
+        {},
+        True,
+    ],
+)
+def test_get_top_spot_symbols_rejects_invalid_pagination_cursor(
+    monkeypatch, cursor
+):
+    exchange = Exchange.__new__(Exchange)
+
+    class FakeSession:
+        def get_instruments_info(self, **kwargs):
+            return {
+                "result": {
+                    "list": [],
+                    "nextPageCursor": cursor,
+                }
+            }
+
+        def get_tickers(self, **kwargs):
+            raise AssertionError(
+                "Запрос тикеров не должен выполняться"
+            )
+
+    monkeypatch.setattr(
+        exchange, "session", FakeSession(), raising=False
+    )
+
+    with pytest.raises(
+        ValueError,
+        match="Некорректный курсор пагинации",
+    ):
+        exchange.get_top_spot_symbols()

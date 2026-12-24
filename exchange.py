@@ -141,6 +141,7 @@ class Exchange:
         # Получаем список доступных спотовых инструментов.
         instruments = []
         cursor = None
+        seen_cursors = set()
 
         while True:
             params = {
@@ -171,7 +172,21 @@ class Exchange:
 
             instruments.extend(items)
 
-            cursor = result.get("nextPageCursor")
+            next_cursor = result.get("nextPageCursor")
+
+            if next_cursor is not None:
+                if not isinstance(next_cursor, str):
+                    raise ValueError("Некорректный курсор пагинации Bybit")
+
+                if next_cursor:
+                    if next_cursor in seen_cursors:
+                        raise ValueError(
+                            "Bybit вернул повторяющийся курсор пагинации"
+                        )
+
+                    seen_cursors.add(next_cursor)
+
+            cursor = next_cursor
 
 
             if not cursor:
