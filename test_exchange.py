@@ -535,3 +535,74 @@ def test_get_top_spot_symbols_skips_invalid_ticker_and_keeps_valid_ones(
 
     assert len(result) == 1
     assert result[0]["symbol"] == "ETHUSDT"
+def test_get_top_spot_symbols_loads_multiple_pages(monkeypatch):
+    exchange = Exchange.__new__(Exchange)
+
+    requests = []
+
+    class FakeSession:
+        def get_instruments_info(self, **kwargs):
+            requests.append(kwargs.get("cursor"))
+
+            if kwargs.get("cursor") is None:
+                return {
+                    "result": {
+                        "list": [
+                            {
+                                "symbol": "BTCUSDT",
+                                "baseCoin": "BTC",
+                                "quoteCoin": "USDT",
+                                "status": "Trading",
+                            }
+                        ],
+                        "nextPageCursor": "page2",
+                    }
+                }
+
+            return {
+                "result": {
+                    "list": [
+                        {
+                            "symbol": "ETHUSDT",
+                            "baseCoin": "ETH",
+                            "quoteCoin": "USDT",
+                            "status": "Trading",
+                        }
+                    ],
+                    "nextPageCursor": "",
+                }
+            }
+
+        def get_tickers(self, **kwargs):
+            return {
+                "result": {
+                    "list": [
+                        {
+                            "symbol": "BTCUSDT",
+                            "turnover24h": "10000000",
+                            "lastPrice": "50000",
+                            "bid1Price": "49950",
+                            "ask1Price": "50050",
+                        },
+                        {
+                            "symbol": "ETHUSDT",
+                            "turnover24h": "10000000",
+                            "lastPrice": "3000",
+                            "bid1Price": "2999",
+                            "ask1Price": "3001",
+                        },
+                    ]
+                }
+            }
+
+    monkeypatch.setattr(
+        exchange, "session", FakeSession(), raising=False
+    )
+
+    result = exchange.get_top_spot_symbols()
+
+    assert requests == [None, "page2"]
+    assert {item["symbol"] for item in result} == {
+        "BTCUSDT",
+        "ETHUSDT",
+    }
