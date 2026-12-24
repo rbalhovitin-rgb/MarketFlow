@@ -131,27 +131,62 @@ class Exchange:
             if cursor:
                 params["cursor"] = cursor
 
-            response = self.session.get_instruments_info(**params)
+                response = self.session.get_instruments_info(**params)
 
-            result = response.get("result", {})
-            instruments.extend(result.get("list", []))
+            if not isinstance(response, dict):
+                raise ValueError("Некорректный ответ Bybit со списком инструментов")
+
+            result = response.get("result")
+
+            if not isinstance(result, dict):
+                raise ValueError("Некорректный ответ Bybit со списком инструментов")
+
+            items = result.get("list")
+
+            if not isinstance(items, list):
+                raise ValueError("Некорректный список инструментов Bybit")
+
+            if not all(isinstance(item, dict) for item in items):
+                raise ValueError("Некорректные данные инструмента Bybit")
+
+            instruments.extend(items)
 
             cursor = result.get("nextPageCursor")
+
 
             if not cursor:
                 break
 
         # Получаем рыночную статистику всех SPOT-пар.
+
         ticker_response = self.session.get_tickers(
             category=self.CATEGORY
         )
 
-        tickers = ticker_response.get("result", {}).get("list", [])
+        if not isinstance(ticker_response, dict):
+            raise ValueError("Некорректный ответ Bybit с тикерами")
+
+        ticker_result = ticker_response.get("result")
+
+        if not isinstance(ticker_result, dict):
+            raise ValueError("Некорректный ответ Bybit с тикерами")
+
+        tickers = ticker_result.get("list")
+
+        if not isinstance(tickers, list):
+            raise ValueError("Некорректный список тикеров Bybit")
+
+        if not all(
+            isinstance(item, dict) and isinstance(item.get("symbol"), str)
+            for item in tickers
+        ):
+            raise ValueError("Некорректные данные тикера Bybit")
 
         ticker_map = {
             item["symbol"]: item
             for item in tickers
         }
+
 
         candidates = []
 
@@ -188,6 +223,7 @@ class Exchange:
             if not ticker:
                 continue
 
+
             try:
                 turnover = float(ticker.get("turnover24h", 0))
                 last_price = float(ticker.get("lastPrice", 0))
@@ -196,11 +232,24 @@ class Exchange:
             except (TypeError, ValueError):
                 continue
 
+            if not all(
+                math.isfinite(value)
+                for value in (turnover, last_price, bid, ask)
+            ):
+                continue
+
             if turnover < min_turnover:
+                continue
+
+            if turnover < 0:
                 continue
 
             if last_price <= 0 or bid <= 0 or ask <= 0:
                 continue
+
+            if ask < bid:
+                continue
+
 
             spread_percent = ((ask - bid) / last_price) * 100
 
