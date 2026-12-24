@@ -19,7 +19,12 @@ class Exchange:
     }
 
     def __init__(self):
-        self.session = HTTP(testnet=False)
+        self.session = HTTP(
+            testnet=False,
+            force_retry=True,
+            max_retries=3,
+            retry_delay=3,
+        )
 
     def get_price(self, symbol):
         result = self.session.get_tickers(

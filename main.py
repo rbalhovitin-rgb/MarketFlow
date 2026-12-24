@@ -7,6 +7,7 @@ from logging_config import setup_logging
 
 
 from exchange import Exchange
+from candle_utils import get_closed_candles
 from indicators import add_ema, add_rsi, get_trend
 from strategy import get_signal, analyze_market
 from risk_manager import calculate_levels
@@ -112,10 +113,11 @@ async def check_spot_position():
     if candles is None or candles.empty:
         return None
 
-    # Последняя свеча ещё формируется — её high/low пока не используем.
-    closed_candles = candles.iloc[:-1].copy()
-    if closed_candles.empty:
-        return None
+    # Используем только закрытые и актуальные 5-минутные свечи.
+    closed_candles = get_closed_candles(
+        candles,
+        TRADE_INTERVAL,
+    )
 
     closed_candles["_utc_time"] = closed_candles["time"].apply(to_utc_datetime)
     # Свеча, начавшаяся до виртуальной покупки, не может закрыть эту позицию.
@@ -169,18 +171,19 @@ async def analyze():
     if df is None or df.empty:
         raise ValueError("Bybit не вернул часовые свечи.")
 
+    # Оставляем только полностью закрытые и актуальные часовые свечи.
+    df = get_closed_candles(
+        df,
+        ANALYSIS_INTERVAL,
+    )
+
     df = add_ema(df)
     df = add_rsi(df)
 
-    # Не анализируем последнюю незакрытую часовую свечу.
-    closed_df = df.iloc[:-1].copy()
-    if closed_df.empty:
-        raise ValueError("Недостаточно закрытых свечей для анализа.")
-
-    last = closed_df.iloc[-1]
-    score, reasons = analyze_market(closed_df)
-    signal = get_signal(closed_df)
-    trend = get_trend(closed_df)
+    last = df.iloc[-1]
+    score, reasons = analyze_market(df)
+    signal = get_signal(df)
+    trend = get_trend(df)
     price = float(last["close"])
 
     # На SPOT покупаем только по BUY. SELL — информационный сигнал,
