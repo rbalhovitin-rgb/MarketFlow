@@ -358,3 +358,31 @@ def test_check_position_exit_rejects_invalid_candle_values(high, low):
 
         with pytest.raises(ValueError):
             check_position_exit(high, low, db_path=db_path)
+
+def test_round_trip_at_same_price_loses_only_fees():
+    with tempfile.TemporaryDirectory() as folder:
+        db_path = create_test_db(folder)
+
+        buy_result = buy_spot(
+            "BTCUSDT",
+            price=50000,
+            budget=100,
+            fee_rate=0.001,
+            db_path=db_path,
+        )
+
+        assert buy_result["status"] == "BOUGHT"
+
+        sell_result = sell_open_position(
+            price=50000,
+            fee_rate=0.001,
+            db_path=db_path,
+        )
+
+        assert sell_result["status"] == "SOLD"
+        assert sell_result["pnl"] == pytest.approx(-0.1999)
+
+        wallet = get_wallet(db_path=db_path)
+
+        assert wallet["open_positions"] == 0
+        assert wallet["usdt_balance"] == pytest.approx(999.8001)
