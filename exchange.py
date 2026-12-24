@@ -142,8 +142,14 @@ class Exchange:
         instruments = []
         cursor = None
         seen_cursors = set()
+        pages_loaded = 0
+        max_pages = 20
 
         while True:
+            if pages_loaded >= max_pages:
+                raise ValueError(
+                    "Превышено максимальное количество страниц Bybit"
+    )
             params = {
                 "category": self.CATEGORY,
                 "limit": 1000
@@ -153,6 +159,7 @@ class Exchange:
                 params["cursor"] = cursor
 
             response = self.session.get_instruments_info(**params)
+            pages_loaded += 1
 
             if not isinstance(response, dict):
                 raise ValueError("Некорректный ответ Bybit со списком инструментов")

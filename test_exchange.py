@@ -677,3 +677,35 @@ def test_get_top_spot_symbols_rejects_invalid_pagination_cursor(
         match="Некорректный курсор пагинации",
     ):
         exchange.get_top_spot_symbols()
+def test_get_top_spot_symbols_stops_after_max_pages(monkeypatch):
+    exchange = Exchange.__new__(Exchange)
+
+    requests = []
+
+    class FakeSession:
+        def get_instruments_info(self, **kwargs):
+            requests.append(kwargs.get("cursor"))
+
+            return {
+                "result": {
+                    "list": [],
+                    "nextPageCursor": f"page{len(requests) + 1}",
+                }
+            }
+
+        def get_tickers(self, **kwargs):
+            raise AssertionError(
+                "Запрос тикеров не должен выполняться"
+            )
+
+    monkeypatch.setattr(
+        exchange, "session", FakeSession(), raising=False
+    )
+
+    with pytest.raises(
+        ValueError,
+        match="Превышено максимальное количество страниц",
+    ):
+        exchange.get_top_spot_symbols()
+
+    assert len(requests) == 20
