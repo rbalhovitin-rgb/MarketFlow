@@ -1,6 +1,8 @@
 
-from pybit.unified_trading import HTTP
+import math
+
 import pandas as pd
+from pybit.unified_trading import HTTP
 
 
 class Exchange:
@@ -37,7 +39,19 @@ class Exchange:
         if not items:
             raise ValueError(f"Bybit не вернул цену для {symbol}")
 
-        return float(items[0]["lastPrice"])
+        try:
+            price = float(items[0]["lastPrice"])
+        except (KeyError, TypeError, ValueError):
+            raise ValueError(
+                f"Некорректная цена для {symbol}"
+            ) from None
+
+        if not math.isfinite(price) or price <= 0:
+            raise ValueError(
+                f"Некорректная цена для {symbol}"
+            )
+
+        return price
 
     def get_candles(self, symbol, interval="60", limit=200):
         result = self.session.get_kline(

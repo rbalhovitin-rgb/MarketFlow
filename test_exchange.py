@@ -125,3 +125,22 @@ def test_get_candles_returns_time_as_milliseconds(monkeypatch):
 
     assert int(df.iloc[0]["time"]) == 1766000000000
     assert pd.api.types.is_integer_dtype(df["time"])
+@pytest.mark.parametrize(
+    "price",
+    ["0", "-100", "nan", "inf", "-inf"]
+)
+def test_get_price_rejects_invalid_price(monkeypatch, price):
+    exchange = Exchange.__new__(Exchange)
+
+    class FakeSession:
+        def get_tickers(self, **kwargs):
+            return {
+                "result": {
+                    "list": [{"lastPrice": price}]
+                }
+            }
+
+    monkeypatch.setattr(exchange, "session", FakeSession(), raising=False)
+
+    with pytest.raises(ValueError, match="Некорректная цена"):
+        exchange.get_price("BTCUSDT")
