@@ -380,3 +380,27 @@ def test_get_top_spot_symbols_skips_invalid_ticker_values(
     result = exchange.get_top_spot_symbols()
 
     assert result == []
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"limit": 0},
+        {"limit": -1},
+        {"limit": 101},
+        {"limit": True},
+        {"limit": 1.5},
+        {"limit": "10"},
+        {"min_turnover": -1},
+        {"min_turnover": True},
+        {"min_turnover": float("nan")},
+        {"min_turnover": float("inf")},
+        {"max_spread_percent": -1},
+        {"max_spread_percent": True},
+        {"max_spread_percent": float("nan")},
+        {"max_spread_percent": float("inf")},
+    ],
+)
+def test_get_top_spot_symbols_rejects_invalid_arguments(kwargs):
+    exchange = Exchange.__new__(Exchange)
+
+    with pytest.raises(ValueError):
+        exchange.get_top_spot_symbols(**kwargs)

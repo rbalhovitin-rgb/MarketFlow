@@ -107,8 +107,12 @@ class Exchange:
         min_turnover=5_000_000,
         max_spread_percent=0.3
     ):
-        if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
-            raise ValueError("limit должен быть положительным целым числом")
+        if (
+            isinstance(limit, bool)
+            or not isinstance(limit, int)
+            or not 1 <= limit <= 100
+        ):
+            raise ValueError("limit должен быть целым числом от 1 до 100")
 
         if (
             isinstance(min_turnover, bool)
