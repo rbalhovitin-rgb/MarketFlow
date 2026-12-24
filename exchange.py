@@ -107,6 +107,24 @@ class Exchange:
         min_turnover=5_000_000,
         max_spread_percent=0.3
     ):
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
+            raise ValueError("limit должен быть положительным целым числом")
+
+        if (
+            isinstance(min_turnover, bool)
+            or not isinstance(min_turnover, (int, float))
+            or not math.isfinite(min_turnover)
+            or min_turnover < 0
+        ):
+            raise ValueError("min_turnover должен быть конечным неотрицательным числом")
+
+        if (
+            isinstance(max_spread_percent, bool)
+            or not isinstance(max_spread_percent, (int, float))
+            or not math.isfinite(max_spread_percent)
+            or max_spread_percent < 0
+        ):
+            raise ValueError("max_spread_percent должен быть конечным неотрицательным числом")
         """
         Возвращает наиболее ликвидные USDT-пары Bybit Spot.
 
@@ -115,8 +133,6 @@ class Exchange:
         max_spread_percent: максимально допустимый спред в процентах.
         """
 
-        if not 1 <= int(limit) <= 100:
-            raise ValueError("Количество монет должно быть от 1 до 100.")
 
         # Получаем список доступных спотовых инструментов.
         instruments = []
@@ -131,7 +147,7 @@ class Exchange:
             if cursor:
                 params["cursor"] = cursor
 
-                response = self.session.get_instruments_info(**params)
+            response = self.session.get_instruments_info(**params)
 
             if not isinstance(response, dict):
                 raise ValueError("Некорректный ответ Bybit со списком инструментов")
