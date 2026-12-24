@@ -1,3 +1,5 @@
+
+import numpy as np
 import pandas as pd
 
 
@@ -18,15 +20,12 @@ INTERVALS = {
 }
 
 
-def get_closed_candles(df, interval, now_ms=None):
+def validate_candles(df, interval):
     """
-    Возвращает только полностью закрытые свечи.
+    Проверяет целостность и корректность рыночных свечей.
 
-    interval — интервал Bybit, например "5" или "60".
-    now_ms — текущее время в миллисекундах.
-    Если now_ms не передан, используется системное время.
-
-    Вызывает ValueError, если данных нет или они устарели.
+    Вызывает ValueError, если обнаружены ошибки.
+    Возвращает проверенную копию DataFrame.
     """
 
     if df is None or df.empty:
@@ -35,18 +34,94 @@ def get_closed_candles(df, interval, now_ms=None):
     if interval not in INTERVALS:
         raise ValueError(f"Неизвестный интервал свечей: {interval}")
 
-    if "time" not in df.columns:
-        raise ValueError("В таблице свечей отсутствует столбец time.")
+    required_columns = ["time", "open", "high", "low", "close"]
+    missing_columns = [
+        column for column in required_columns
+        if column not in df.columns
+    ]
 
+    if missing_columns:
+        raise ValueError(
+            f"Отсутствуют обязательные столбцы: {missing_columns}"
+        )
+
+    candles = df.copy()
+
+    # Проверяем временные метки.
+    candles["time"] = pd.to_numeric(
+        candles["time"], errors="raise"
+    )
+
+    if not np.isfinite(candles["time"]).all():
+        raise ValueError("Временные метки содержат некорректные значения.")
+
+    if (candles["time"] % 1 != 0).any():
+        raise ValueError("Временные метки должны быть целыми числами.")
+
+    candles["time"] = candles["time"].astype("int64")
+
+    # Проверяем порядок и отсутствие дубликатов.
+    time_differences = candles["time"].diff().dropna()
+
+    if (time_differences == 0).any():
+        raise ValueError("Обнаружены повторяющиеся свечи.")
+
+    if (time_differences < 0).any():
+        raise ValueError("Свечи расположены в неправильном порядке.")
+
+    # Проверяем отсутствие пропусков.
     interval_ms = INTERVALS[interval]
+
+    if (time_differences > interval_ms).any():
+        raise ValueError("Обнаружены пропуски между свечами.")
+
+    # Проверяем цены.
+    price_columns = ["open", "high", "low", "close"]
+
+    for column in price_columns:
+        candles[column] = pd.to_numeric(
+            candles[column], errors="raise"
+        )
+
+        if not np.isfinite(candles[column]).all():
+            raise ValueError(
+                f"Столбец {column} содержит некорректные значения."
+            )
+
+        if (candles[column] <= 0).any():
+            raise ValueError(
+                f"В столбце {column} обнаружена цена меньше или равная нулю."
+            )
+
+    # Максимальная цена не может быть ниже остальных цен свечи.
+    if (
+        candles["high"]
+        < candles[["open", "close", "low"]].max(axis=1)
+    ).any():
+        raise ValueError("Обнаружена некорректная максимальная цена high.")
+
+    # Минимальная цена не может быть выше остальных цен свечи.
+    if (
+        candles["low"]
+        > candles[["open", "close", "high"]].min(axis=1)
+    ).any():
+        raise ValueError("Обнаружена некорректная минимальная цена low.")
+
+    return candles
+
+
+def get_closed_candles(df, interval, now_ms=None):
+    """
+    Возвращает только полностью закрытые и проверенные свечи.
+    """
+
+    candles = validate_candles(df, interval)
 
     if now_ms is None:
         now_ms = pd.Timestamp.now(tz="UTC").timestamp() * 1000
 
     now_ms = int(now_ms)
-
-    candles = df.copy()
-    candles["time"] = pd.to_numeric(candles["time"], errors="raise").astype("int64")
+    interval_ms = INTERVALS[interval]
 
     # Свеча закрыта, если её время начала + длительность
     # не превышает текущее время.

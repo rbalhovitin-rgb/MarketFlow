@@ -1,7 +1,7 @@
 import pandas as pd
 import pytest
 
-from candle_utils import get_closed_candles
+from candle_utils import get_closed_candles, validate_candles
 
 
 def make_candles(times):
@@ -107,3 +107,90 @@ def test_raises_error_for_unknown_interval():
 
     with pytest.raises(ValueError, match="Неизвестный интервал"):
         get_closed_candles(df, "10", 10_000_000)
+
+def test_validate_candles_accepts_correct_data():
+    df = make_candles([
+        8 * 3_600_000,
+        9 * 3_600_000,
+        10 * 3_600_000,
+    ])
+
+    result = validate_candles(df, "60")
+
+    assert len(result) == 3
+
+
+def test_validate_candles_rejects_duplicate_timestamps():
+    df = make_candles([
+        8 * 3_600_000,
+        8 * 3_600_000,
+    ])
+
+    with pytest.raises(ValueError, match="повторяющиеся"):
+        validate_candles(df, "60")
+
+
+def test_validate_candles_rejects_wrong_order():
+    df = make_candles([
+        9 * 3_600_000,
+        8 * 3_600_000,
+    ])
+
+    with pytest.raises(ValueError, match="неправильном порядке"):
+        validate_candles(df, "60")
+
+
+def test_validate_candles_rejects_missing_candles():
+    df = make_candles([
+        8 * 3_600_000,
+        10 * 3_600_000,
+    ])
+
+    with pytest.raises(ValueError, match="пропуски"):
+        validate_candles(df, "60")
+
+
+def test_validate_candles_rejects_invalid_high():
+    df = make_candles([
+        8 * 3_600_000,
+    ])
+
+    df.loc[0, "high"] = 80.0
+
+    with pytest.raises(ValueError, match="максимальная цена high"):
+        validate_candles(df, "60")
+
+
+def test_validate_candles_rejects_invalid_low():
+    df = make_candles([8 * 3_600_000])
+    df.loc[0, "high"] = 120.0
+    df.loc[0, "low"] = 115.0
+
+    with pytest.raises(ValueError, match="минимальная цена low"):
+        validate_candles(df, "60")
+
+
+@pytest.mark.parametrize("price", [0, -10])
+def test_validate_candles_rejects_non_positive_prices(price):
+    df = make_candles([8 * 3_600_000])
+    df.loc[0, "close"] = price
+
+    with pytest.raises(ValueError, match="цена меньше или равная нулю"):
+        validate_candles(df, "60")
+
+
+@pytest.mark.parametrize("price", [float("nan"), float("inf")])
+def test_validate_candles_rejects_non_finite_prices(price):
+    df = make_candles([8 * 3_600_000])
+    df.loc[0, "close"] = price
+
+    with pytest.raises(ValueError, match="некорректные значения"):
+        validate_candles(df, "60")
+
+
+def test_validate_candles_rejects_missing_required_column():
+    df = make_candles([8 * 3_600_000])
+    df = df.drop(columns=["close"])
+
+    with pytest.raises(ValueError, match="Отсутствуют обязательные столбцы"):
+        validate_candles(df, "60")
