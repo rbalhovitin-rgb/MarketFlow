@@ -709,3 +709,480 @@ def test_get_top_spot_symbols_stops_after_max_pages(monkeypatch):
         exchange.get_top_spot_symbols()
 
     assert len(requests) == 20
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("symbol", None),
+        ("symbol", 123),
+        ("symbol", ""),
+        ("baseCoin", None),
+        ("baseCoin", 123),
+        ("baseCoin", ""),
+        ("quoteCoin", None),
+        ("quoteCoin", 123),
+        ("quoteCoin", ""),
+        ("status", None),
+        ("status", 123),
+        ("status", ""),
+    ],
+)
+def test_get_top_spot_symbols_skips_invalid_instrument_fields(
+    monkeypatch, field, value
+):
+    exchange = Exchange.__new__(Exchange)
+
+    instrument = {
+        "symbol": "BTCUSDT",
+        "baseCoin": "BTC",
+        "quoteCoin": "USDT",
+        "status": "Trading",
+    }
+    instrument[field] = value
+
+    ticker = {
+        "symbol": "BTCUSDT",
+        "turnover24h": "10000000",
+        "lastPrice": "50000",
+        "bid1Price": "49950",
+        "ask1Price": "50050",
+    }
+
+    class FakeSession:
+        def get_instruments_info(self, **kwargs):
+            return {
+                "result": {
+                    "list": [instrument],
+                    "nextPageCursor": "",
+                }
+            }
+
+        def get_tickers(self, **kwargs):
+            return {"result": {"list": [ticker]}}
+
+    monkeypatch.setattr(
+        exchange, "session", FakeSession(), raising=False
+    )
+
+    result = exchange.get_top_spot_symbols()
+
+    assert result == []
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("symbol", "ETHUSDT"),
+        ("symbol", "BTCUSDC"),
+        ("symbol", "BTC"),
+        ("symbol", "BTCUSDTX"),
+        ("baseCoin", "ETH"),
+        ("quoteCoin", "USDC"),
+    ],
+)
+def test_get_top_spot_symbols_skips_mismatched_instrument_symbols(
+    monkeypatch, field, value
+):
+    exchange = Exchange.__new__(Exchange)
+
+    instrument = {
+        "symbol": "BTCUSDT",
+        "baseCoin": "BTC",
+        "quoteCoin": "USDT",
+        "status": "Trading",
+    }
+    instrument[field] = value
+
+    ticker = {
+        "symbol": "BTCUSDT",
+        "turnover24h": "10000000",
+        "lastPrice": "50000",
+        "bid1Price": "49950",
+        "ask1Price": "50050",
+    }
+
+    class FakeSession:
+        def get_instruments_info(self, **kwargs):
+            return {
+                "result": {
+                    "list": [instrument],
+                    "nextPageCursor": "",
+                }
+            }
+
+        def get_tickers(self, **kwargs):
+            return {"result": {"list": [ticker]}}
+
+    monkeypatch.setattr(
+        exchange, "session", FakeSession(), raising=False
+    )
+
+    result = exchange.get_top_spot_symbols()
+
+    assert result == []
+@pytest.mark.parametrize(
+    "status",
+    [
+        "PreLaunch",
+        "Settling",
+        "Delivering",
+        "Closed",
+        "Suspended",
+        "Trading",
+    ],
+)
+def test_get_top_spot_symbols_accepts_only_trading_instruments(
+    monkeypatch, status
+):
+    exchange = Exchange.__new__(Exchange)
+
+    instrument = {
+        "symbol": "BTCUSDT",
+        "baseCoin": "BTC",
+        "quoteCoin": "USDT",
+        "status": status,
+    }
+
+    ticker = {
+        "symbol": "BTCUSDT",
+        "turnover24h": "10000000",
+        "lastPrice": "50000",
+        "bid1Price": "49950",
+        "ask1Price": "50050",
+    }
+
+    class FakeSession:
+        def get_instruments_info(self, **kwargs):
+            return {
+                "result": {
+                    "list": [instrument],
+                    "nextPageCursor": "",
+                }
+            }
+
+        def get_tickers(self, **kwargs):
+            return {"result": {"list": [ticker]}}
+
+    monkeypatch.setattr(
+        exchange, "session", FakeSession(), raising=False
+    )
+
+    result = exchange.get_top_spot_symbols()
+
+    if status == "Trading":
+        assert len(result) == 1
+        assert result[0]["symbol"] == "BTCUSDT"
+    else:
+        assert result == []
+@pytest.mark.parametrize(
+    "base_coin",
+    [
+        "USDC",
+        "USDE",
+        "DAI",
+        "USDD",
+    ],
+)
+def test_get_top_spot_symbols_excludes_stablecoins(
+    monkeypatch, base_coin
+):
+    exchange = Exchange.__new__(Exchange)
+
+    symbol = f"{base_coin}USDT"
+
+    instrument = {
+        "symbol": symbol,
+        "baseCoin": base_coin,
+        "quoteCoin": "USDT",
+        "status": "Trading",
+    }
+
+    ticker = {
+        "symbol": symbol,
+        "turnover24h": "10000000",
+        "lastPrice": "1",
+        "bid1Price": "0.999",
+        "ask1Price": "1.001",
+    }
+
+    class FakeSession:
+        def get_instruments_info(self, **kwargs):
+            return {
+                "result": {
+                    "list": [instrument],
+                    "nextPageCursor": "",
+                }
+            }
+
+        def get_tickers(self, **kwargs):
+            return {"result": {"list": [ticker]}}
+
+    monkeypatch.setattr(
+        exchange, "session", FakeSession(), raising=False
+    )
+
+    result = exchange.get_top_spot_symbols()
+
+    assert result == []
+@pytest.mark.parametrize(
+    "suffix",
+    [
+        "2L",
+        "2S",
+        "3L",
+        "3S",
+        "5L",
+        "5S",
+        "UP",
+        "DOWN",
+        "BULL",
+        "BEAR",
+    ],
+)
+def test_get_top_spot_symbols_excludes_leveraged_tokens(
+    monkeypatch, suffix
+):
+    exchange = Exchange.__new__(Exchange)
+
+    base_coin = f"BTC{suffix}"
+    symbol = f"{base_coin}USDT"
+
+    instrument = {
+        "symbol": symbol,
+        "baseCoin": base_coin,
+        "quoteCoin": "USDT",
+        "status": "Trading",
+    }
+
+    ticker = {
+        "symbol": symbol,
+        "turnover24h": "10000000",
+        "lastPrice": "50000",
+        "bid1Price": "49950",
+        "ask1Price": "50050",
+    }
+
+    class FakeSession:
+        def get_instruments_info(self, **kwargs):
+            return {
+                "result": {
+                    "list": [instrument],
+                    "nextPageCursor": "",
+                }
+            }
+
+        def get_tickers(self, **kwargs):
+            return {"result": {"list": [ticker]}}
+
+    monkeypatch.setattr(
+        exchange, "session", FakeSession(), raising=False
+    )
+
+    result = exchange.get_top_spot_symbols()
+
+    assert result == []
+def test_get_top_spot_symbols_does_not_return_duplicate_symbols(
+    monkeypatch,
+):
+    exchange = Exchange.__new__(Exchange)
+
+    instrument = {
+        "symbol": "BTCUSDT",
+        "baseCoin": "BTC",
+        "quoteCoin": "USDT",
+        "status": "Trading",
+    }
+
+    ticker = {
+        "symbol": "BTCUSDT",
+        "turnover24h": "10000000",
+        "lastPrice": "50000",
+        "bid1Price": "49950",
+        "ask1Price": "50050",
+    }
+
+    class FakeSession:
+        def get_instruments_info(self, **kwargs):
+            return {
+                "result": {
+                    "list": [instrument, instrument.copy()],
+                    "nextPageCursor": "",
+                }
+            }
+
+        def get_tickers(self, **kwargs):
+            return {"result": {"list": [ticker]}}
+
+    monkeypatch.setattr(
+        exchange, "session", FakeSession(), raising=False
+    )
+
+    result = exchange.get_top_spot_symbols()
+
+    symbols = [item["symbol"] for item in result]
+
+    assert symbols.count("BTCUSDT") == 1
+@pytest.mark.parametrize(
+    ("turnover", "bid", "ask", "expected"),
+    [
+        ("4000000", "49950", "50050", False),  # Оборот ниже минимума
+        ("10000000", "49000", "51000", False),  # Спред выше 0.3%
+        ("10000000", "49950", "50050", True),  # Подходящая пара
+    ],
+)
+def test_get_top_spot_symbols_filters_by_turnover_and_spread(
+    monkeypatch, turnover, bid, ask, expected
+):
+    exchange = Exchange.__new__(Exchange)
+
+    instrument = {
+        "symbol": "BTCUSDT",
+        "baseCoin": "BTC",
+        "quoteCoin": "USDT",
+        "status": "Trading",
+    }
+
+    ticker = {
+        "symbol": "BTCUSDT",
+        "turnover24h": turnover,
+        "lastPrice": "50000",
+        "bid1Price": bid,
+        "ask1Price": ask,
+    }
+
+    class FakeSession:
+        def get_instruments_info(self, **kwargs):
+            return {
+                "result": {
+                    "list": [instrument],
+                    "nextPageCursor": "",
+                }
+            }
+
+        def get_tickers(self, **kwargs):
+            return {"result": {"list": [ticker]}}
+
+    monkeypatch.setattr(
+        exchange, "session", FakeSession(), raising=False
+    )
+
+    result = exchange.get_top_spot_symbols()
+
+    assert bool(result) is expected
+def test_get_top_spot_symbols_sorts_by_turnover_descending(monkeypatch):
+    exchange = Exchange.__new__(Exchange)
+
+    instruments = [
+        {
+            "symbol": "BTCUSDT",
+            "baseCoin": "BTC",
+            "quoteCoin": "USDT",
+            "status": "Trading",
+        },
+        {
+            "symbol": "ETHUSDT",
+            "baseCoin": "ETH",
+            "quoteCoin": "USDT",
+            "status": "Trading",
+        },
+        {
+            "symbol": "SOLUSDT",
+            "baseCoin": "SOL",
+            "quoteCoin": "USDT",
+            "status": "Trading",
+        },
+    ]
+
+    tickers = [
+        {
+            "symbol": "BTCUSDT",
+            "turnover24h": "10000000",
+            "lastPrice": "50000",
+            "bid1Price": "49950",
+            "ask1Price": "50050",
+        },
+        {
+            "symbol": "ETHUSDT",
+            "turnover24h": "30000000",
+            "lastPrice": "3000",
+            "bid1Price": "2997",
+            "ask1Price": "3003",
+        },
+        {
+            "symbol": "SOLUSDT",
+            "turnover24h": "20000000",
+            "lastPrice": "100",
+            "bid1Price": "99.9",
+            "ask1Price": "100.1",
+        },
+    ]
+
+    class FakeSession:
+        def get_instruments_info(self, **kwargs):
+            return {
+                "result": {
+                    "list": instruments,
+                    "nextPageCursor": "",
+                }
+            }
+
+        def get_tickers(self, **kwargs):
+            return {"result": {"list": tickers}}
+
+    monkeypatch.setattr(
+        exchange, "session", FakeSession(), raising=False
+    )
+
+    result = exchange.get_top_spot_symbols()
+
+    assert [item["symbol"] for item in result] == [
+        "ETHUSDT",
+        "SOLUSDT",
+        "BTCUSDT",
+    ]
+def test_get_top_spot_symbols_respects_limit(monkeypatch):
+    exchange = Exchange.__new__(Exchange)
+
+    instruments = []
+    tickers = []
+
+    for symbol, base_coin, turnover in [
+        ("BTCUSDT", "BTC", "30000000"),
+        ("ETHUSDT", "ETH", "20000000"),
+        ("SOLUSDT", "SOL", "10000000"),
+    ]:
+        instruments.append({
+            "symbol": symbol,
+            "baseCoin": base_coin,
+            "quoteCoin": "USDT",
+            "status": "Trading",
+        })
+
+        tickers.append({
+            "symbol": symbol,
+            "turnover24h": turnover,
+            "lastPrice": "100",
+            "bid1Price": "99.9",
+            "ask1Price": "100.1",
+        })
+
+    class FakeSession:
+        def get_instruments_info(self, **kwargs):
+            return {
+                "result": {
+                    "list": instruments,
+                    "nextPageCursor": "",
+                }
+            }
+
+        def get_tickers(self, **kwargs):
+            return {"result": {"list": tickers}}
+
+    monkeypatch.setattr(
+        exchange, "session", FakeSession(), raising=False
+    )
+
+    result = exchange.get_top_spot_symbols(limit=2)
+
+    assert len(result) == 2
+    assert [item["symbol"] for item in result] == [
+        "BTCUSDT",
+        "ETHUSDT",
+    ]

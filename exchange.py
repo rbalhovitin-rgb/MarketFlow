@@ -231,12 +231,22 @@ class Exchange:
 
 
         candidates = []
+        seen_symbols = set()
 
         for instrument in instruments:
-            symbol = instrument.get("symbol", "")
-            base_coin = instrument.get("baseCoin", "")
-            quote_coin = instrument.get("quoteCoin", "")
-            status = instrument.get("status", "")
+            symbol = instrument.get("symbol")
+            base_coin = instrument.get("baseCoin")
+            quote_coin = instrument.get("quoteCoin")
+            status = instrument.get("status")
+
+            if not all(
+                isinstance(value, str) and value
+                for value in (symbol, base_coin, quote_coin, status)
+            ):
+                continue
+
+            if symbol != f"{base_coin}{quote_coin}":
+                continue
 
             if quote_coin != "USDT":
                 continue
@@ -260,6 +270,10 @@ class Exchange:
             if symbol.endswith(excluded_suffixes):
                 continue
 
+            if symbol in seen_symbols:
+                continue
+
+            seen_symbols.add(symbol)
             ticker = ticker_map.get(symbol)
 
             if not ticker:
