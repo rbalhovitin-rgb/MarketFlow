@@ -11,6 +11,8 @@ def make_candles(times):
         "high": [110.0] * len(times),
         "low": [90.0] * len(times),
         "close": [105.0] * len(times),
+        "volume": [1000.0] * len(times),
+        "turnover": [105000.0] * len(times),
     })
 
 
@@ -191,6 +193,47 @@ def test_validate_candles_rejects_non_finite_prices(price):
 def test_validate_candles_rejects_missing_required_column():
     df = make_candles([8 * 3_600_000])
     df = df.drop(columns=["close"])
+
+    with pytest.raises(ValueError, match="Отсутствуют обязательные столбцы"):
+        validate_candles(df, "60")
+
+def test_validate_candles_accepts_zero_volume():
+    df = make_candles([8 * 3_600_000])
+    df.loc[0, "volume"] = 0
+    df.loc[0, "turnover"] = 0
+
+    result = validate_candles(df, "60")
+
+    assert result.loc[0, "volume"] == 0
+    assert result.loc[0, "turnover"] == 0
+
+
+@pytest.mark.parametrize("column", ["volume", "turnover"])
+def test_validate_candles_rejects_negative_volume(column):
+    df = make_candles([8 * 3_600_000])
+    df.loc[0, column] = -1
+
+    with pytest.raises(ValueError, match="отрицательный объём"):
+        validate_candles(df, "60")
+
+
+@pytest.mark.parametrize(
+    "value",
+    [float("nan"), float("inf"), float("-inf")]
+)
+@pytest.mark.parametrize("column", ["volume", "turnover"])
+def test_validate_candles_rejects_non_finite_volume(column, value):
+    df = make_candles([8 * 3_600_000])
+    df.loc[0, column] = value
+
+    with pytest.raises(ValueError, match="некорректные значения"):
+        validate_candles(df, "60")
+
+
+@pytest.mark.parametrize("column", ["volume", "turnover"])
+def test_validate_candles_rejects_missing_volume_column(column):
+    df = make_candles([8 * 3_600_000])
+    df = df.drop(columns=[column])
 
     with pytest.raises(ValueError, match="Отсутствуют обязательные столбцы"):
         validate_candles(df, "60")

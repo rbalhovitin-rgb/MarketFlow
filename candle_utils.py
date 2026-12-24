@@ -34,7 +34,11 @@ def validate_candles(df, interval):
     if interval not in INTERVALS:
         raise ValueError(f"Неизвестный интервал свечей: {interval}")
 
-    required_columns = ["time", "open", "high", "low", "close"]
+    required_columns = [
+        "time", "open", "high", "low", "close",
+        "volume", "turnover",
+    ]
+
     missing_columns = [
         column for column in required_columns
         if column not in df.columns
@@ -106,7 +110,23 @@ def validate_candles(df, interval):
         > candles[["open", "close", "high"]].min(axis=1)
     ).any():
         raise ValueError("Обнаружена некорректная минимальная цена low.")
+    # Проверяем объёмы торгов.
+    volume_columns = ["volume", "turnover"]
 
+    for column in volume_columns:
+        candles[column] = pd.to_numeric(
+            candles[column], errors="raise"
+        )
+
+        if not np.isfinite(candles[column]).all():
+            raise ValueError(
+                f"Столбец {column} содержит некорректные значения."
+            )
+
+        if (candles[column] < 0).any():
+            raise ValueError(
+                f"В столбце {column} обнаружен отрицательный объём."
+            )
     return candles
 
 
