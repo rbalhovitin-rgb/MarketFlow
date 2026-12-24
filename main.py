@@ -1,6 +1,10 @@
 import asyncio
 import time
+logger = setup_logging()
 from datetime import datetime, timezone
+
+from logging_config import setup_logging
+
 
 from exchange import Exchange
 from indicators import add_ema, add_rsi, get_trend
@@ -407,8 +411,8 @@ async def main():
                     if closed_trade:
                         await notify_closed_position(closed_trade)
                         print_portfolio_statistics()
-                except Exception as error:
-                    print("Ошибка проверки SL/TP:", error)
+                except Exception:
+                    logger.exception("Ошибка проверки SL/TP")
                 next_trade_check = time.monotonic() + TRADE_CHECK_INTERVAL
 
             should_scan = manual_request or (
@@ -447,8 +451,8 @@ async def main():
 
                 print("Следующий анализ через 5 минут.")
 
-            except Exception as error:
-                print("\nОШИБКА АНАЛИЗА:", error)
+            except Exception:
+                logger.exception("Ошибка анализа рынка")
                 print("Бот продолжит работу.")
                 next_scan = time.monotonic() + SCAN_INTERVAL
 
