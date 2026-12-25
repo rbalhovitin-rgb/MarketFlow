@@ -10,7 +10,8 @@ COINS_LIMIT = 20
 MIN_TURNOVER = 5_000_000
 MAX_SPREAD_PERCENT = 0.3
 
-CANDLE_LIMIT = 1000
+CANDLE_LIMIT_1H = 17520
+CANDLE_LIMIT_4H = 4380
 
 STOP_LOSS_PERCENT = 0.02
 TAKE_PROFIT_PERCENT = 0.04
@@ -38,10 +39,16 @@ def remove_unclosed_candles(df, duration_ms):
 
 
 def prepare_data(exchange, symbol, interval, duration_ms):
+    candle_limit = (
+        CANDLE_LIMIT_1H
+        if interval == "60"
+        else CANDLE_LIMIT_4H
+    )
+
     df = exchange.get_candles(
         symbol=symbol,
         interval=interval,
-        limit=CANDLE_LIMIT
+        limit=candle_limit
     )
 
     if df is None or len(df) < 100:
@@ -61,10 +68,11 @@ def prepare_data(exchange, symbol, interval, duration_ms):
 
     return df
 
-
 def add_four_hour_confirmation(df_1h, df_4h):
-    hourly = df_1h.copy()
+    hourly = df_1h.copy().reset_index(drop=True)
     four_hour = df_4h.copy()
+
+    hourly["_hourly_order"] = range(len(hourly))
 
     hourly["available_at"] = hourly["time"] + HOUR_MS
     four_hour["available_at"] = four_hour["time"] + FOUR_HOURS_MS
@@ -90,8 +98,14 @@ def add_four_hour_confirmation(df_1h, df_4h):
         direction="backward"
     )
 
-    return merged.reset_index(drop=True)
+    merged = (
+        merged
+        .sort_values("_hourly_order")
+        .drop(columns=["_hourly_order"])
+        .reset_index(drop=True)
+    )
 
+    return merged
 
 def find_buy_signals(df):
     buy_1h = (
@@ -139,7 +153,7 @@ def simulate_trade(df, signal_index, horizon):
         low = float(candle["low"])
         high = float(candle["high"])
 
-        if candle_open <= stop_price:
+        if index > entry_index and candle_open <= stop_price:
             exit_price = candle_open
             exit_reason = "STOP_LOSS_GAP"
             exit_index = index
@@ -179,7 +193,8 @@ def simulate_trade(df, signal_index, horizon):
         "entry_index": entry_index,
         "exit_index": exit_index,
         "return_percent": net_return,
-        "reason": exit_reason
+        "reason": exit_reason,
+        "truncated": last_index < entry_index + horizon - 1
     }
 
 
@@ -193,6 +208,7 @@ def test_horizon(df, signal_indexes, horizon):
     """
 
     trades = []
+    truncated_trades = 0
     next_available_entry = 0
 
     for signal_index in signal_indexes:
@@ -213,6 +229,10 @@ def test_horizon(df, signal_indexes, horizon):
         if trade is None:
             continue
 
+        if trade["truncated"]:
+            truncated_trades += 1
+            continue
+
         trades.append(trade)
 
         # Следующий вход возможен со следующей свечи
@@ -221,6 +241,7 @@ def test_horizon(df, signal_indexes, horizon):
 
     if not trades:
         return {
+            "truncated_trades": truncated_trades,
             "trades": 0,
             "wins": 0,
             "losses": 0,
@@ -242,7 +263,7 @@ def test_horizon(df, signal_indexes, horizon):
     losses = sum(value < 0 for value in returns)
 
     stop_losses = sum(
-        trade["reason"] == "STOP_LOSS"
+        trade["reason"] in ("STOP_LOSS", "STOP_LOSS_GAP")
         for trade in trades
     )
 
@@ -271,6 +292,7 @@ def test_horizon(df, signal_indexes, horizon):
             max_drawdown = max(max_drawdown, drawdown)
 
     return {
+        "truncated_trades": truncated_trades,
         "trades": len(trades),
         "wins": wins,
         "losses": losses,
@@ -404,11 +426,13 @@ def print_report(all_results):
             f"{'Выход':>8}"
             f"{'Win rate':>11}"
             f"{'Средний %':>12}"
+            f"{'Неполные':>10}"
         )
 
         total_trades = 0
         total_wins = 0
         total_losses = 0
+        total_truncated = 0
         weighted_return = 0
 
         for item in all_results:
@@ -428,11 +452,13 @@ def print_report(all_results):
                 f"{data['time_exits']:>8}"
                 f"{data['win_rate']:>10.2f}%"
                 f"{data['average']:>11.3f}%"
+                f"{data['truncated_trades']:>10}"
             )
 
             total_trades += data["trades"]
             total_wins += data["wins"]
             total_losses += data["losses"]
+            total_truncated += data["truncated_trades"]
 
             weighted_return += (
                 data["average"] * data["trades"]
@@ -453,6 +479,7 @@ def print_report(all_results):
 
             print(f"Доля прибыльных сделок: {win_rate:.2f}%")
             print(f"Средняя доходность сделки: {average:.3f}%")
+            print(f"Неполных сделок (исключены из статистики): {total_truncated}")
 
         else:
             print("Нет завершённых сделок.")

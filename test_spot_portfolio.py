@@ -12,6 +12,7 @@ from spot_portfolio import (
     sell_open_position,
     get_trade_history,
     check_position_exit,
+    check_position_exit_price,
 )
 
 
@@ -648,3 +649,98 @@ def test_check_position_exit_rejects_invalid_sl_tp(
         ).fetchone()[0]
 
     assert status == "OPEN"
+
+def test_check_position_exit_price_without_position():
+    with tempfile.TemporaryDirectory() as folder:
+        db_path = create_test_db(folder)
+
+        result = check_position_exit_price(
+            price=50000,
+            db_path=db_path,
+        )
+
+        assert result is None
+        assert get_wallet(db_path=db_path)["usdt_balance"] == 1000
+
+
+def test_check_position_exit_price_triggers_stop_loss():
+    with tempfile.TemporaryDirectory() as folder:
+        db_path = create_test_db(folder)
+
+        buy_spot(
+            "BTCUSDT",
+            50000,
+            budget=100,
+            fee_rate=0.001,
+            stop_loss=49000,
+            take_profit=52000,
+            db_path=db_path,
+        )
+
+        result = check_position_exit_price(
+            price=48900,
+            db_path=db_path,
+        )
+
+        assert result["status"] == "SOLD"
+        assert result["reason"] == "STOP_LOSS"
+        assert get_wallet(db_path=db_path)["open_positions"] == 0
+
+
+def test_check_position_exit_price_triggers_take_profit():
+    with tempfile.TemporaryDirectory() as folder:
+        db_path = create_test_db(folder)
+
+        buy_spot(
+            "BTCUSDT",
+            50000,
+            budget=100,
+            fee_rate=0.001,
+            stop_loss=49000,
+            take_profit=52000,
+            db_path=db_path,
+        )
+
+        result = check_position_exit_price(
+            price=53000,
+            db_path=db_path,
+        )
+
+        assert result["status"] == "SOLD"
+        assert result["reason"] == "TAKE_PROFIT"
+        assert result["exit_price"] == pytest.approx(52000)
+        assert get_wallet(db_path=db_path)["open_positions"] == 0
+
+
+def test_check_position_exit_price_keeps_position_open():
+    with tempfile.TemporaryDirectory() as folder:
+        db_path = create_test_db(folder)
+
+        buy_spot(
+            "BTCUSDT",
+            50000,
+            budget=100,
+            fee_rate=0.001,
+            stop_loss=49000,
+            take_profit=52000,
+            db_path=db_path,
+        )
+
+        result = check_position_exit_price(
+            price=51000,
+            db_path=db_path,
+        )
+
+        assert result is None
+        assert get_wallet(db_path=db_path)["open_positions"] == 1
+
+
+def test_check_position_exit_price_rejects_invalid_price():
+    with tempfile.TemporaryDirectory() as folder:
+        db_path = create_test_db(folder)
+
+        with pytest.raises(ValueError):
+            check_position_exit_price(
+                price=float("nan"),
+                db_path=db_path,
+            )

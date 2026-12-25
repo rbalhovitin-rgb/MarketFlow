@@ -248,10 +248,12 @@ def buy_spot(
         }
 
 
+
 def sell_open_position(price, reason="MANUAL", fee_rate=DEFAULT_FEE_RATE, db_path=DB_NAME):
     """Виртуально продаёт всю открытую позицию по текущей цене."""
     price = _to_finite_float(price, "Цена продажи")
     fee_rate = _to_finite_float(fee_rate, "Комиссия")
+
     if not math.isfinite(price) or not math.isfinite(fee_rate):
         raise ValueError("Цена продажи и комиссия должны быть конечными числами.")
     if price <= 0:
@@ -260,11 +262,15 @@ def sell_open_position(price, reason="MANUAL", fee_rate=DEFAULT_FEE_RATE, db_pat
         raise ValueError("Комиссия должна быть от 0 до 1 (доля, не проценты).")
 
     with _connect(db_path) as conn:
+        # Получаем блокировку записи до чтения открытой позиции.
+        conn.execute("BEGIN IMMEDIATE")
+
         trade = conn.execute("""
             SELECT * FROM spot_trades
             WHERE status = 'OPEN'
             ORDER BY id DESC LIMIT 1
         """).fetchone()
+
         if trade is None:
             return {"status": "NO_POSITION", "reason": "Открытой позиции нет."}
 
@@ -272,7 +278,6 @@ def sell_open_position(price, reason="MANUAL", fee_rate=DEFAULT_FEE_RATE, db_pat
             trade["base_quantity"],
             "Количество монет в позиции",
         )
-
         quote_spent = _to_finite_float(
             trade["quote_spent"],
             "Сумма покупки",
@@ -286,32 +291,15 @@ def sell_open_position(price, reason="MANUAL", fee_rate=DEFAULT_FEE_RATE, db_pat
         net_proceeds = gross_proceeds - sell_fee
         pnl = net_proceeds - quote_spent
 
-        if not all(
-            math.isfinite(value)
-            for value in (gross_proceeds, sell_fee, net_proceeds, pnl)
-        ):
+        if not all(math.isfinite(value) for value in (
+            gross_proceeds, sell_fee, net_proceeds, pnl
+        )):
             raise ValueError("Переполнение или некорректный результат продажи.")
 
-        if gross_proceeds <= 0 or net_proceeds <= 0:
-            raise ValueError("Некорректная сумма продажи.")
+        if gross_proceeds <= 0 or net_proceeds <= 0 or sell_fee < 0:
+            raise ValueError("Некорректная сумма продажи или комиссия.")
 
-        if sell_fee < 0:
-            raise ValueError("Некорректная комиссия продажи.")
-        
-        wallet_update = conn.execute(
-            """
-            UPDATE wallet
-            SET usdt_balance = usdt_balance + ?
-            WHERE id = 1
-            """,
-            (net_proceeds,),
-        )
-
-        if wallet_update.rowcount != 1:
-            raise RuntimeError(
-                "Не удалось безопасно пополнить виртуальный кошелёк."
-            )
-
+        # Сначала атомарно закрываем сделку.
         trade_update = conn.execute(
             """
             UPDATE spot_trades
@@ -327,8 +315,21 @@ def sell_open_position(price, reason="MANUAL", fee_rate=DEFAULT_FEE_RATE, db_pat
         )
 
         if trade_update.rowcount != 1:
+            raise RuntimeError("Не удалось безопасно закрыть сделку.")
+
+        # Начисляем средства только после успешного закрытия.
+        wallet_update = conn.execute(
+            """
+            UPDATE wallet
+            SET usdt_balance = usdt_balance + ?
+            WHERE id = 1
+            """,
+            (net_proceeds,),
+        )
+
+        if wallet_update.rowcount != 1:
             raise RuntimeError(
-                "Не удалось закрыть открытую сделку."
+                "Не удалось безопасно пополнить виртуальный кошелёк."
             )
 
         return {
@@ -340,8 +341,9 @@ def sell_open_position(price, reason="MANUAL", fee_rate=DEFAULT_FEE_RATE, db_pat
             "exit_price": price,
             "sell_fee": sell_fee,
             "pnl": pnl,
-            "reason": str(reason)
+            "reason": str(reason),
         }
+
 
 
 
@@ -434,6 +436,75 @@ def check_position_exit(
         )
 
     return None
+
+
+def check_position_exit_price(
+    price,
+    fee_rate=DEFAULT_FEE_RATE,
+    db_path=DB_NAME,
+):
+    """Проверяет SL/TP по текущей рыночной цене.
+
+    Stop Loss исполняется по текущей полученной цене,
+    чтобы учитывать возможное проскальзывание.
+
+    Take Profit исполняется строго по заданному уровню,
+    не завышая виртуальную прибыль.
+    """
+    price = _to_finite_float(price, "Текущая цена")
+    fee_rate = _to_finite_float(fee_rate, "Комиссия")
+
+    if not math.isfinite(price) or price <= 0:
+        raise ValueError("Текущая цена должна быть конечной и больше нуля.")
+
+    if not math.isfinite(fee_rate) or not 0 <= fee_rate < 1:
+        raise ValueError("Некорректная комиссия.")
+
+    with _connect(db_path) as conn:
+        trade = conn.execute("""
+            SELECT id, entry_price, stop_loss, take_profit
+            FROM spot_trades
+            WHERE status = 'OPEN'
+            ORDER BY id DESC LIMIT 1
+        """).fetchone()
+
+    if trade is None:
+        return None
+
+    if trade["stop_loss"] is None or trade["take_profit"] is None:
+        return None
+
+    entry_price = _to_finite_float(
+        trade["entry_price"],
+        "Цена покупки",
+    )
+    sl = _to_finite_float(trade["stop_loss"], "Stop Loss")
+    tp = _to_finite_float(trade["take_profit"], "Take Profit")
+
+    if not 0 < sl < entry_price < tp:
+        raise ValueError(
+            "Уровни должны соответствовать условию: "
+            "Stop Loss < цена покупки < Take Profit."
+        )
+
+    if price <= sl:
+        return sell_open_position(
+            price,
+            reason="STOP_LOSS",
+            fee_rate=fee_rate,
+            db_path=db_path,
+        )
+
+    if price >= tp:
+        return sell_open_position(
+            tp,
+            reason="TAKE_PROFIT",
+            fee_rate=fee_rate,
+            db_path=db_path,
+        )
+
+    return None
+
 
 
 def get_trade_history(limit=20, db_path=DB_NAME):

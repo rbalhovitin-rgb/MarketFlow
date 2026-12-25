@@ -66,28 +66,92 @@ class Exchange:
 
 
     def get_candles(self, symbol, interval="60", limit=200):
-        result = self.session.get_kline(
-            category=self.CATEGORY,
-            symbol=symbol,
-            interval=interval,
-            limit=limit
-        )
+        if (
+            isinstance(limit, bool)
+            or not isinstance(limit, int)
+            or limit < 1
+        ):
+            raise ValueError("limit должен быть положительным целым числом")
 
-        rows = result.get("result", {}).get("list", [])
+        columns = [
+            "time", "open", "high", "low",
+            "close", "volume", "turnover"
+        ]
 
-        if not rows:
+        all_rows = []
+        end = None
+        seen_times = set()
+        max_pages = 100
+
+        for _ in range(max_pages):
+            remaining = limit - len(seen_times)
+
+            if remaining <= 0:
+                break
+
+            params = {
+                "category": self.CATEGORY,
+                "symbol": symbol,
+                "interval": interval,
+                "limit": min(remaining, 1000)
+            }
+
+            if end is not None:
+                params["end"] = end
+
+            response = self.session.get_kline(**params)
+
+            if not isinstance(response, dict):
+                raise ValueError("Некорректный ответ Bybit со свечами")
+
+            result = response.get("result")
+
+            if not isinstance(result, dict):
+                raise ValueError("Некорректный ответ Bybit со свечами")
+
+            rows = result.get("list")
+
+            if not isinstance(rows, list):
+                raise ValueError("Некорректный список свечей Bybit")
+
+            if not rows:
+                break
+
+            page_times = []
+
+            for row in rows:
+                if not isinstance(row, (list, tuple)) or len(row) != 7:
+                    raise ValueError("Некорректная структура свечи Bybit")
+
+                try:
+                    timestamp = int(row[0])
+                except (TypeError, ValueError):
+                    raise ValueError("Некорректное время свечи") from None
+
+                page_times.append(timestamp)
+
+                if timestamp not in seen_times:
+                    seen_times.add(timestamp)
+                    all_rows.append(row)
+
+            oldest_time = min(page_times)
+
+            if end is not None and oldest_time >= end:
+                break
+
+            end = oldest_time - 1
+
+            if len(rows) < params["limit"] and len(seen_times) >= limit:
+                break
+
+        if not all_rows:
             raise ValueError(f"Bybit не вернул свечи для {symbol}")
 
-        df = pd.DataFrame(
-            rows,
-            columns=[
-                "time", "open", "high", "low",
-                "close", "volume", "turnover"
-            ]
-        )
+        df = pd.DataFrame(all_rows, columns=columns)
 
-        # Bybit возвращает свечи от новых к старым.
-        df = df.iloc[::-1].reset_index(drop=True)
+        df = df.drop_duplicates(subset=["time"], keep="first")
+
+        df["time"] = pd.to_numeric(df["time"], errors="raise").astype("int64")
 
         numeric_columns = [
             "open", "high", "low", "close",
@@ -95,9 +159,9 @@ class Exchange:
         ]
 
         for column in numeric_columns:
-            df[column] = df[column].astype(float)
+            df[column] = pd.to_numeric(df[column], errors="raise")
 
-        df["time"] = df["time"].astype("int64")
+        df = df.sort_values("time").tail(limit).reset_index(drop=True)
 
         return df
 

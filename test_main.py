@@ -354,3 +354,146 @@ def test_telegram_reconnect_schedules_next_attempt_after_failure(monkeypatch):
         220 + marketflow_main.TELEGRAM_RECONNECT_INTERVAL,
     )
     start_bot.assert_awaited_once()
+
+def test_check_spot_position_live_uses_websocket_price(monkeypatch):
+    """При доступной WebSocket-цене HTTP не используется."""
+
+    calls = []
+
+    class FakeMarketStream:
+        def get_latest_price(self):
+            return 51000
+
+    monkeypatch.setattr(
+        main,
+        "get_wallet",
+        lambda: {"open_positions": 1},
+    )
+
+    monkeypatch.setattr(
+        main.exchange,
+        "get_price",
+        lambda symbol: (_ for _ in ()).throw(
+            AssertionError("HTTP не должен вызываться")
+        ),
+    )
+
+    def fake_check(price, fee_rate):
+        calls.append((price, fee_rate))
+        return None
+
+    monkeypatch.setattr(
+        main,
+        "check_position_exit_price",
+        fake_check,
+    )
+
+    result, next_check = asyncio.run(
+        main.check_spot_position_live(
+            FakeMarketStream(),
+            0,
+        )
+    )
+
+    assert result is None
+    assert calls == [(51000, main.FEE_RATE)]
+
+
+def test_check_spot_position_live_uses_http_fallback(monkeypatch):
+    """При отсутствии WebSocket-цены используется HTTP."""
+
+    calls = []
+
+    class FakeMarketStream:
+        def get_latest_price(self):
+            return None
+
+    monkeypatch.setattr(
+        main,
+        "get_wallet",
+        lambda: {"open_positions": 1},
+    )
+
+    monkeypatch.setattr(
+        main.exchange,
+        "get_price",
+        lambda symbol: 50500,
+    )
+
+    monkeypatch.setattr(
+        main,
+        "check_position_exit_price",
+        lambda price, fee_rate: calls.append(
+            (price, fee_rate)
+        ),
+    )
+
+    result, next_check = asyncio.run(
+        main.check_spot_position_live(
+            FakeMarketStream(),
+            0,
+        )
+    )
+
+    assert result is None
+    assert calls == [(50500, main.FEE_RATE)]
+    assert next_check > 0
+
+
+def test_check_spot_position_live_skips_when_no_position(monkeypatch):
+    """Без открытой позиции проверка цены не выполняется."""
+
+    class FakeMarketStream:
+        def get_latest_price(self):
+            raise AssertionError("Цена не должна запрашиваться")
+
+    monkeypatch.setattr(
+        main,
+        "get_wallet",
+        lambda: {"open_positions": 0},
+    )
+
+    result, next_check = asyncio.run(
+        main.check_spot_position_live(
+            FakeMarketStream(),
+            0,
+        )
+    )
+
+    assert result is None
+    assert next_check == 0
+
+
+def test_check_spot_position_live_notifies_closed_position(monkeypatch):
+    """Проверяем передачу результата закрытой позиции."""
+
+    expected = {
+        "status": "SOLD",
+        "reason": "TAKE_PROFIT",
+        "pnl": 2.5,
+    }
+
+    class FakeMarketStream:
+        def get_latest_price(self):
+            return 53000
+
+    monkeypatch.setattr(
+        main,
+        "get_wallet",
+        lambda: {"open_positions": 1},
+    )
+
+    monkeypatch.setattr(
+        main,
+        "check_position_exit_price",
+        lambda price, fee_rate: expected,
+    )
+
+    result, next_check = asyncio.run(
+        main.check_spot_position_live(
+            FakeMarketStream(),
+            0,
+        )
+    )
+
+    assert result == expected

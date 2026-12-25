@@ -191,6 +191,7 @@ async def start_command(
 
     if not authorized(update):
         return
+        logger.info("Получена команда /start в Telegram.")
 
     await update.message.reply_text(
         "🤖 TRADING ASSISTANT\n\n"
@@ -305,6 +306,7 @@ async def button_handler(
     if query.data == "analyze":
 
         analysis_requested = True
+        logger.info("Пользователь запросил ручной анализ рынка.")
 
         await query.message.reply_text(
             "📊 Запрос анализа принят.\n"
@@ -314,6 +316,7 @@ async def button_handler(
     elif query.data == "start":
 
         monitoring_enabled = True
+        logger.info("Мониторинг включён через Telegram.")
 
         await query.message.reply_text(
             "🟢 Мониторинг запущен."
@@ -322,6 +325,7 @@ async def button_handler(
     elif query.data == "stop":
 
         monitoring_enabled = False
+        logger.info("Мониторинг выключен через Telegram.")
 
         await query.message.reply_text(
             "🔴 Мониторинг остановлен.\n"
@@ -362,10 +366,12 @@ async def button_handler(
 
     elif query.data == "stats":
 
+        logger.info("Запрошена статистика виртуальной торговли.")
         await show_statistics(query)
 
     elif query.data == "history":
 
+        logger.info("Запрошена история виртуальных сделок.")
         await show_history(query)
 
 
@@ -422,6 +428,7 @@ async def start_telegram_bot():
         await application.start()
         await application.updater.start_polling()
 
+        logger.info("Telegram-бот успешно запущен и начал получать обновления.")
         print("✅ Telegram управление подключено!")
 
         return application
@@ -441,10 +448,18 @@ async def stop_telegram_bot(application):
 
     updater = application.updater
 
-    if updater is not None and updater.running:
-        await updater.stop()
+    try:
+        if updater is not None and updater.running:
+            await updater.stop()
+            logger.info("Telegram polling остановлен.")
 
-    if application.running:
-        await application.stop()
+        if application.running:
+            await application.stop()
+            logger.info("Telegram-приложение остановлено.")
 
-    await application.shutdown()
+        await application.shutdown()
+        logger.info("Telegram успешно отключён.")
+
+    except Exception:
+        logger.exception("Ошибка при остановке Telegram-приложения.")
+        raise

@@ -22,6 +22,17 @@ from spot_portfolio import (
     get_wallet,
     buy_spot,
     check_position_exit,
+    check_position_exit_price,
+    get_trade_history,
+)
+
+from market_stream import MarketStream
+
+from spot_portfolio import (
+    init_portfolio,
+    get_wallet,
+    buy_spot,
+    check_position_exit,
     get_trade_history,
 )
 
@@ -152,6 +163,64 @@ async def check_spot_position(candles=None):
 
     return None
 
+
+async def check_spot_position_live(market_stream, next_http_check):
+    """Контролирует открытую позицию по WebSocket с HTTP-резервом."""
+
+    wallet = await asyncio.to_thread(get_wallet)
+
+    if wallet["open_positions"] == 0:
+        return None, next_http_check
+
+    # Сначала используем только свежую цену WebSocket.
+    price = market_stream.get_latest_price()
+    price_source = "WebSocket"
+
+    # Если WebSocket не предоставляет свежую цену,
+    # используем HTTP не чаще одного раза в 5 секунд.
+    current_time = time.monotonic()
+
+    if price is None and current_time >= next_http_check:
+        next_http_check = current_time + 5.0
+
+        try:
+            price = await asyncio.to_thread(
+                exchange.get_price,
+                SYMBOL,
+            )
+            price_source = "HTTP"
+        except Exception:
+            logger.warning(
+                "Не удалось получить резервную цену через HTTP.",
+                exc_info=True,
+            )
+
+    if price is None:
+        return None, next_http_check
+
+    try:
+        result = await asyncio.to_thread(
+            check_position_exit_price,
+            price,
+            fee_rate=FEE_RATE,
+        )
+
+        if result and result.get("status") == "SOLD":
+            logger.info(
+                "Позиция закрыта по %s. Цена: %.8f",
+                price_source,
+                price,
+            )
+            return result, next_http_check
+
+    except Exception:
+        logger.exception(
+            "Ошибка контроля позиции по текущей цене."
+        )
+
+    return None, next_http_check
+
+
 async def check_signal_history(candles=None):
     """Проверяет сохранённые сигналы по закрытым 5-минутным свечам."""
 
@@ -198,6 +267,9 @@ async def start_telegram_safely():
 
     try:
         application = await start_telegram_bot()
+
+        logger.info("Telegram успешно подключён к MarketFlow.")
+
         print("Telegram подключён!")
         return application
 
@@ -218,7 +290,12 @@ async def reconnect_telegram_if_due(
     if telegram_app is not None or current_time < next_retry:
         return telegram_app, next_retry
 
+    logger.info("Попытка восстановления соединения Telegram.")
+
     telegram_app = await start_telegram_safely()
+
+    if telegram_app is not None:
+        logger.info("Соединение Telegram успешно восстановлено.")
 
     next_retry = time.monotonic() + TELEGRAM_RECONNECT_INTERVAL
 
@@ -242,6 +319,18 @@ async def notify_closed_position(trade):
         f"ID сделки: {trade['trade_id']}"
         + portfolio_summary()
     )
+    logger.info(
+        "Виртуальная позиция закрыта | "
+        "ID: %s | Монета: %s | Причина: %s | "
+        "Вход: %.8f | Выход: %.8f | PnL: %+.4f USDT",
+        trade.get("trade_id"),
+        trade.get("symbol"),
+        trade.get("reason"),
+        trade.get("entry_price", 0),
+        trade.get("exit_price", 0),
+        trade.get("pnl", 0),
+    )
+
     await safe_send_message(message)
     print(message)
 
@@ -326,6 +415,20 @@ async def analyze():
                 buy_result.get("trade_id"),
             )
 
+        logger.info(
+            "Виртуальная покупка выполнена | "
+            "ID: %s | Монета: %s | Цена: %.8f | "
+            "Количество BTC: %.8f | Комиссия: %.4f USDT | "
+            "Stop Loss: %.8f | Take Profit: %.8f",
+            buy_result.get("trade_id"),
+            SYMBOL,
+            price,
+            buy_result.get("btc_quantity", 0),
+            buy_result.get("buy_fee", 0),
+            levels["sl"],
+            levels["tp"],
+        )
+
     wallet = await asyncio.to_thread(get_wallet)
 
     result = {
@@ -348,6 +451,21 @@ async def analyze():
     }
 
     set_last_analysis(result)
+
+    logger.info(
+        "Анализ рынка | Монета: %s | Цена: %.8f | "
+        "Сигнал: %s | Оценка: %s/100 | Тренд: %s | "
+        "EMA20: %.8f | EMA50: %.8f | RSI: %.2f",
+        SYMBOL,
+        price,
+        signal,
+        score,
+        trend,
+        result["ema20"],
+        result["ema50"],
+        result["rsi"],
+    )
+
     return result
 
 
@@ -489,6 +607,33 @@ def print_portfolio_statistics():
 async def main():
     init_signal_db()  # сохраняем старую базу сигналов, не удаляем её
     await asyncio.to_thread(init_portfolio, INITIAL_BALANCE)
+    market_stream = MarketStream(
+        symbol=SYMBOL,
+        testnet=False,
+        stale_after=5.0,
+        reconnect_delay=5.0,
+        startup_timeout=15.0,
+    )
+    market_stream.start()
+    next_http_price_check = 0.0
+
+    logger.info(
+        "MarketFlow запускается | Монета: %s | "
+        "Режим: виртуальная SPOT-торговля | "
+        "Реальные ордера отключены | "
+        "Начальный баланс: %.2f USDT",
+        SYMBOL,
+        INITIAL_BALANCE,
+    )
+
+    logger.info(
+        "Настройки | Анализ: %s мин | Контроль позиции: %s мин | "
+        "Сканирование: %s сек | Бюджет покупки: %.2f USDT",
+        int(ANALYSIS_INTERVAL),
+        int(TRADE_INTERVAL),
+        SCAN_INTERVAL,
+        BUY_BUDGET,
+    )
 
     print("Виртуальный SPOT-портфель подключён.")
     print("Начальные настройки:", get_wallet())
@@ -518,6 +663,23 @@ async def main():
             monitoring_enabled, _ = get_control_state()
             manual_request = consume_analysis_request()
             current_time = time.monotonic()
+                        # Контроль открытой позиции по актуальной цене.
+            try:
+                closed_trade, next_http_price_check = (
+                    await check_spot_position_live(
+                        market_stream,
+                        next_http_price_check,
+                    )
+                )
+
+                if closed_trade:
+                    await notify_closed_position(closed_trade)
+                    print_portfolio_statistics()
+
+            except Exception:
+                logger.exception(
+                    "Ошибка контроля позиции через MarketStream."
+                )
             telegram_app, next_telegram_retry = (
                 await reconnect_telegram_if_due(
                     telegram_app,
@@ -644,10 +806,24 @@ async def main():
             await asyncio.sleep(1)
 
     finally:
-        if telegram_app is not None:
-            await stop_telegram_bot(telegram_app)
-            print("Telegram отключён.")
+        logger.info("Начинается штатная остановка MarketFlow.")
 
+        try:
+            if telegram_app is not None:
+                await stop_telegram_bot(telegram_app)
+                print("Telegram отключён.")
+
+        finally:
+            stopped = await asyncio.to_thread(market_stream.stop)
+
+            if stopped:
+                print("MarketStream остановлен.")
+            else:
+                logger.error(
+                    "Не удалось полностью остановить MarketStream."
+                )
+
+            logger.info("Работа MarketFlow завершена.")
 
 if __name__ == "__main__":
     try:

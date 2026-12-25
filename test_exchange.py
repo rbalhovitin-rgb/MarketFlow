@@ -1186,3 +1186,39 @@ def test_get_top_spot_symbols_respects_limit(monkeypatch):
         "BTCUSDT",
         "ETHUSDT",
     ]
+
+def test_get_candles_loads_multiple_pages_and_removes_duplicates(monkeypatch):
+    exchange = Exchange.__new__(Exchange)
+    requests = []
+
+    class FakeSession:
+        def get_kline(self, **kwargs):
+            requests.append(kwargs.copy())
+
+            if len(requests) == 1:
+                return {
+                    "result": {
+                        "list": [
+                            ["3000", "30", "32", "29", "31", "100", "3100"],
+                            ["2000", "20", "22", "19", "21", "100", "2100"],
+                        ]
+                    }
+                }
+
+            return {
+                "result": {
+                    "list": [
+                        ["2000", "20", "22", "19", "21", "100", "2100"],
+                        ["1000", "10", "12", "9", "11", "100", "1100"],
+                    ]
+                }
+            }
+
+    monkeypatch.setattr(exchange, "session", FakeSession(), raising=False)
+
+    df = exchange.get_candles("BTCUSDT", limit=3)
+
+    assert len(requests) == 2
+    assert len(df) == 3
+    assert df["time"].tolist() == [1000, 2000, 3000]
+    assert df["time"].is_unique
