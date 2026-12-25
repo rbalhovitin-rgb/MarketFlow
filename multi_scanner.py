@@ -1,9 +1,8 @@
 
-import time
-
 from exchange import Exchange
 from indicators import add_ema, add_rsi
 from strategy import analyze_market, get_signal
+from candle_utils import get_closed_candles
 
 
 # Настройки сканера
@@ -16,27 +15,6 @@ ENTRY_INTERVAL = "60"       # 1 час — поиск точки входа
 TREND_INTERVAL = "240"      # 4 часа — проверка основного тренда
 
 CANDLE_LIMIT = 200
-
-INTERVAL_DURATION_MS = {
-    "60": 60 * 60 * 1000,
-    "240": 4 * 60 * 60 * 1000
-}
-
-
-def get_closed_candles(df, interval):
-    """Оставляет только полностью закрытые свечи."""
-
-    if df is None or len(df) == 0:
-        return df
-
-    duration = INTERVAL_DURATION_MS[interval]
-    current_time_ms = int(time.time() * 1000)
-    last_candle_start = int(df.iloc[-1]["time"])
-
-    if last_candle_start + duration > current_time_ms:
-        return df.iloc[:-1].copy()
-
-    return df.copy()
 
 
 def prepare_candles(exchange, symbol, interval):
