@@ -1,0 +1,206 @@
+﻿import pytest
+
+from portfolio_backtest import PortfolioBacktest
+
+
+def trade(symbol, entry, exit_, result):
+    return {
+        "symbol": symbol,
+        "entry_time": entry,
+        "exit_time": exit_,
+        "return_percent": result,
+    }
+
+
+def test_one_profitable_trade_uses_only_ten_percent():
+    engine = PortfolioBacktest(initial_balance=10000)
+    report = engine.run([trade("BTCUSDT", 1, 2, 10)])
+
+    assert report["trades"] == 1
+    assert report["final_equity"] == pytest.approx(10100)
+    assert report["total_return"] == pytest.approx(1)
+
+
+def test_losing_trade_does_not_lose_entire_balance():
+    engine = PortfolioBacktest(initial_balance=10000)
+    report = engine.run([trade("BTCUSDT", 1, 2, -10)])
+
+    assert report["final_equity"] == pytest.approx(9900)
+    assert report["total_return"] == pytest.approx(-1)
+
+
+def test_maximum_five_positions():
+    engine = PortfolioBacktest(
+        initial_balance=10000,
+        position_size=0.10,
+        max_open_positions=5,
+    )
+
+    trades = [
+        trade(f"COIN{i}", 1, 10, 5)
+        for i in range(7)
+    ]
+
+    report = engine.run(trades)
+
+    assert report["trades"] == 5
+    assert report["skipped_trades"] == 2
+
+
+def test_new_position_can_open_after_previous_closes():
+    engine = PortfolioBacktest(initial_balance=10000)
+
+    trades = [
+        trade("BTCUSDT", 1, 2, 5),
+        trade("ETHUSDT", 2, 3, 5),
+    ]
+
+    report = engine.run(trades)
+
+    assert report["trades"] == 2
+    assert report["skipped_trades"] == 0
+
+
+def test_compounding_uses_current_equity():
+    engine = PortfolioBacktest(
+        initial_balance=10000,
+        position_size=0.10,
+        max_open_positions=1,
+    )
+
+    trades = [
+        trade("BTCUSDT", 1, 2, 10),
+        trade("ETHUSDT", 3, 4, 10),
+    ]
+
+    report = engine.run(trades)
+
+    assert report["final_equity"] == pytest.approx(10201)
+
+
+def test_simultaneous_exits_are_processed_before_entries():
+    engine = PortfolioBacktest(
+        initial_balance=10000,
+        position_size=0.10,
+        max_open_positions=1,
+    )
+
+    trades = [
+        trade("BTCUSDT", 1, 2, 0),
+        trade("ETHUSDT", 2, 3, 0),
+    ]
+
+    report = engine.run(trades)
+
+    assert report["trades"] == 2
+    assert report["skipped_trades"] == 0
+
+
+def test_drawdown_is_calculated_from_realized_equity():
+    engine = PortfolioBacktest(initial_balance=10000)
+
+    report = engine.run([
+        trade("BTCUSDT", 1, 2, 10),
+        trade("ETHUSDT", 3, 4, -10),
+    ])
+
+    assert report["max_drawdown"] > 0
+    assert report["final_equity"] < 10100
+
+
+def test_invalid_trade_time_is_rejected():
+    engine = PortfolioBacktest()
+
+    with pytest.raises(ValueError):
+        engine.run([trade("BTCUSDT", 2, 2, 5)])
+
+
+def test_missing_trade_field_is_rejected():
+    engine = PortfolioBacktest()
+
+    with pytest.raises(ValueError):
+        engine.run([{"symbol": "BTCUSDT"}])
+
+
+def test_portfolio_aggregates_trades_from_multiple_coins():
+    from portfolio_backtest import run_portfolio_backtests
+
+    results = [
+        {
+            "status": "OK",
+            "symbol": "BTCUSDT",
+            "portfolio_trades": {
+                5: [trade("BTCUSDT", 1, 2, 10)]
+            },
+        },
+        {
+            "status": "OK",
+            "symbol": "ETHUSDT",
+            "portfolio_trades": {
+                5: [trade("ETHUSDT", 3, 4, 10)]
+            },
+        },
+    ]
+
+    reports = run_portfolio_backtests(
+        results,
+        horizons=(5,),
+        initial_balance=10000,
+    )
+
+    report = reports[5]
+    assert report["successful_coins"] == 2
+    assert report["source_trades"] == 2
+    assert report["trades"] == 2
+    assert report["final_equity"] == pytest.approx(10201)
+
+
+def test_portfolio_ignores_failed_coins():
+    from portfolio_backtest import run_portfolio_backtests
+
+    results = [
+        {
+            "status": "OK",
+            "symbol": "BTCUSDT",
+            "portfolio_trades": {
+                5: [trade("BTCUSDT", 1, 2, 5)]
+            },
+        },
+        {
+            "status": "ERROR",
+            "symbol": "BADUSDT",
+            "error": "test error",
+        },
+    ]
+
+    report = run_portfolio_backtests(
+        results,
+        horizons=(5,),
+        initial_balance=10000,
+    )[5]
+
+    assert report["successful_coins"] == 1
+    assert report["failed_coins"] == 1
+    assert report["trades"] == 1
+
+
+def test_portfolio_horizons_are_calculated_separately():
+    from portfolio_backtest import run_portfolio_backtests
+
+    results = [{
+        "status": "OK",
+        "symbol": "BTCUSDT",
+        "portfolio_trades": {
+            5: [trade("BTCUSDT", 1, 2, 10)],
+            10: [trade("BTCUSDT", 1, 2, -10)],
+        },
+    }]
+
+    reports = run_portfolio_backtests(
+        results,
+        horizons=(5, 10),
+        initial_balance=10000,
+    )
+
+    assert reports[5]["final_equity"] == pytest.approx(10100)
+    assert reports[10]["final_equity"] == pytest.approx(9900)
