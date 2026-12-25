@@ -335,3 +335,10 @@ def test_safe_float_converts_valid_number():
     from multi_scanner import safe_float
 
     assert safe_float("123.45") == 123.45
+
+def test_safe_float_handles_overflow():
+    from multi_scanner import safe_float
+
+    huge_number = 10 ** 10000
+
+    assert safe_float(huge_number) == 0.0

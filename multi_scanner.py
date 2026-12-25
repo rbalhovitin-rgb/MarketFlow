@@ -49,7 +49,7 @@ def safe_float(value, default=0.0):
     """Безопасно преобразует значение в конечное число."""
     try:
         result = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return default
 
     if not math.isfinite(result):
