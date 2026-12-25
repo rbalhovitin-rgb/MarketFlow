@@ -46,7 +46,7 @@ DAY_MS = 24 * HOUR_MS
 # Распространённые стейблкоины и токены, цена которых привязана к другой монете.
 STABLE_BASES = {
     "USDT", "USDC", "USDE", "DAI", "FDUSD", "TUSD", "USDP",
-    "PYUSD", "BUSD", "RLUSD", "USDD", "EUR", "EURC", "USTC",
+    "PYUSD", "BUSD", "RLUSD", "USDD", "EUR", "EURC", "USTC", "USD1",
 }
 LEVERAGED_SUFFIXES = ("2L", "2S", "3L", "3S", "5L", "5S", "BULL", "BEAR")
 
@@ -311,6 +311,7 @@ def main():
                     s = summarize(trades)
                     print(f"  {variant:11} {h:>2}ч | сигналов={sigs:>4} | сделок={s['n']:>4} "
                           f"| win={s['win_rate']:>5.1f}% | средняя={s['avg']:>7.3f}% "
+                          f"| avg_win={s['avg_win']:>7.3f}% | avg_loss={s['avg_loss']:>7.3f}% "
                           f"| SL={s['sl']} TP={s['tp']} TIME={s['time']}")
         except Exception as exc:
             print(f"  ОШИБКА: {exc}")
