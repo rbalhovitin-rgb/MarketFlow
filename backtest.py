@@ -197,6 +197,42 @@ def simulate_trade(df, signal_index, horizon):
         "truncated": last_index < entry_index + horizon - 1
     }
 
+def collect_trades(df, signal_indexes, horizon, symbol):
+    """
+    Возвращает список завершённых сделок по одной монете.
+    Одновременные позиции по одной монете запрещены.
+    """
+
+    trades = []
+    next_available_entry = 0
+
+    for signal_index in signal_indexes:
+        entry_index = signal_index + 1
+
+        if entry_index < next_available_entry:
+            continue
+
+        trade = simulate_trade(
+            df,
+            signal_index,
+            horizon
+        )
+
+        if trade is None:
+            continue
+
+        if trade["truncated"]:
+            continue
+
+        trade["symbol"] = symbol
+        trade["entry_time"] = int(df.iloc[trade["entry_index"]]["time"])
+        trade["exit_time"] = int(df.iloc[trade["exit_index"]]["time"])
+
+        trades.append(trade)
+
+        next_available_entry = trade["exit_index"] + 1
+
+    return trades
 
 def test_horizon(df, signal_indexes, horizon):
     """
@@ -307,6 +343,7 @@ def test_horizon(df, signal_indexes, horizon):
 
 
 
+
 def backtest_one_coin(exchange, coin):
     symbol = coin["symbol"]
 
@@ -333,8 +370,16 @@ def backtest_one_coin(exchange, coin):
         signal_indexes = find_buy_signals(merged)
 
         results = {}
+        portfolio_trades = {}
 
         for horizon in HORIZONS:
+            portfolio_trades[horizon] = collect_trades(
+                df_1h,
+                signal_indexes,
+                horizon,
+                symbol
+            )
+
             results[horizon] = test_horizon(
                 df_1h,
                 signal_indexes,
@@ -345,6 +390,7 @@ def backtest_one_coin(exchange, coin):
             "symbol": symbol,
             "signals": len(signal_indexes),
             "results": results,
+            "portfolio_trades": portfolio_trades,
             "status": "OK"
         }
 
@@ -353,9 +399,11 @@ def backtest_one_coin(exchange, coin):
             "symbol": symbol,
             "signals": 0,
             "results": {},
+            "portfolio_trades": {},
             "status": "ERROR",
             "error": str(error)
         }
+
 
 
 def run_backtest():
