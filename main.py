@@ -1,9 +1,9 @@
 import asyncio
 import time
-logger = setup_logging()
+from logging_config import setup_logging
 from datetime import datetime, timezone
 
-from logging_config import setup_logging
+
 
 
 from exchange import Exchange
@@ -12,7 +12,11 @@ from indicators import add_ema, add_rsi, get_trend
 from strategy import get_signal, analyze_market
 from risk_manager import calculate_levels
 
-from trade_history import init_db as init_signal_db
+from trade_history import (
+    init_db as init_signal_db,
+    record_signal,
+    update_open_signals,
+)
 from spot_portfolio import (
     init_portfolio,
     get_wallet,
@@ -30,6 +34,7 @@ from telegram_bot import (
     consume_analysis_request,
 )
 
+logger = setup_logging()
 
 # ============================================================
 # НАСТРОЙКИ БОТА
@@ -134,6 +139,31 @@ async def check_spot_position():
 
     return None
 
+async def check_signal_history():
+    """Проверяет сохранённые сигналы по закрытым 5-минутным свечам."""
+
+    candles = await asyncio.to_thread(
+        exchange.get_candles,
+        SYMBOL,
+        TRADE_INTERVAL,
+        CANDLE_LIMIT,
+    )
+
+    if candles is None or candles.empty:
+        return []
+
+    closed_candles = get_closed_candles(
+        candles,
+        TRADE_INTERVAL,
+    )
+
+    closed_signals = await asyncio.to_thread(
+        update_open_signals,
+        SYMBOL,
+        closed_candles,
+    )
+
+    return closed_signals
 
 async def notify_closed_position(trade):
     reason_text = {
@@ -216,6 +246,18 @@ async def analyze():
                 levels["tp"],
                 fee_rate=FEE_RATE,
             )
+
+        # Записываем только успешно выполненную виртуальную покупку.
+    if buy_result and buy_result.get("status") == "BOUGHT":
+        await asyncio.to_thread(
+            record_signal,
+            SYMBOL,
+            "BUY",
+            levels["entry"],
+            levels["sl"],
+            levels["tp"],
+            levels["rr"],
+        )
 
     wallet = await asyncio.to_thread(get_wallet)
 
@@ -407,16 +449,49 @@ async def main():
             manual_request = consume_analysis_request()
             current_time = time.monotonic()
 
-            # Контроль позиции работает даже при выключенном мониторинге Telegram.
+            # Проверка истории торговых сигналов.
+            # Работает независимо от состояния виртуального портфеля.
             if current_time >= next_trade_check:
+
+                try:
+                    closed_signals = await check_signal_history()
+
+                    for item in closed_signals:
+                        result_text = (
+                            "🟢 TAKE PROFIT"
+                            if item["result"] == "TP"
+                            else "🔴 STOP LOSS"
+                        )
+
+                        message = (
+                            "📊 ИСТОРИЯ ТОРГОВЫХ СИГНАЛОВ\n\n"
+                            f"Монета: {SYMBOL}\n"
+                            f"Сигнал: {item['signal']}\n"
+                            f"Результат: {result_text}\n"
+                            f"ID сигнала: {item['id']}\n"
+                            f"Время закрытия: {item['closed_at']}"
+                        )
+
+                        await send_message(message)
+                        print(message)
+
+                except Exception:
+                    logger.exception("Ошибка проверки истории сигналов")
+
+                # Отдельная проверка виртуальной SPOT-позиции.
                 try:
                     closed_trade = await check_spot_position()
+
                     if closed_trade:
                         await notify_closed_position(closed_trade)
                         print_portfolio_statistics()
+
                 except Exception:
-                    logger.exception("Ошибка проверки SL/TP")
-                next_trade_check = time.monotonic() + TRADE_CHECK_INTERVAL
+                    logger.exception("Ошибка проверки виртуальной позиции")
+
+                next_trade_check = (
+                    time.monotonic() + TRADE_CHECK_INTERVAL
+                )
 
             should_scan = manual_request or (
                 monitoring_enabled and current_time >= next_scan
