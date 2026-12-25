@@ -7,16 +7,25 @@ def setup_logging(log_dir="logs"):
     """Настраивает запись событий MarketFlow в консоль и файл."""
 
     log_dir = Path(log_dir)
-    log_dir.mkdir(exist_ok=True)
+    log_dir.mkdir(parents=True, exist_ok=True)
 
-    log_file = log_dir / "marketflow.log"
+    log_file = (log_dir / "marketflow.log").resolve()
 
     logger = logging.getLogger("marketflow")
     logger.setLevel(logging.INFO)
 
-    # Не добавляем обработчики повторно при повторном вызове функции.
-    if logger.handlers:
-        return logger
+    # Проверяем, настроен ли логгер уже на нужный файл.
+    for handler in logger.handlers:
+        if (
+            isinstance(handler, logging.FileHandler)
+            and Path(handler.baseFilename).resolve() == log_file
+        ):
+            return logger
+
+    # Если папка изменилась, закрываем старые обработчики.
+    for handler in logger.handlers[:]:
+        logger.removeHandler(handler)
+        handler.close()
 
     formatter = logging.Formatter(
         fmt="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
