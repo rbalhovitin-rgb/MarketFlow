@@ -1,11 +1,56 @@
 
-def get_signal(df):
+import math
+
+import pandas as pd
+
+
+def _get_last_values(df):
+    """Проверяет данные последней свечи и возвращает значения индикаторов."""
+
+    if not isinstance(df, pd.DataFrame):
+        raise TypeError("Ожидается DataFrame")
+
+    if df.empty:
+        raise ValueError("Нет данных для анализа рынка")
+
+    required_columns = ["EMA20", "EMA50", "RSI", "close"]
+
+    missing_columns = [
+        column for column in required_columns
+        if column not in df.columns
+    ]
+
+    if missing_columns:
+        raise ValueError(
+            f"Отсутствуют столбцы: {', '.join(missing_columns)}"
+        )
+
     last = df.iloc[-1]
 
-    ema20 = float(last["EMA20"])
-    ema50 = float(last["EMA50"])
-    rsi = float(last["RSI"])
-    price = float(last["close"])
+    try:
+        ema20 = float(last["EMA20"])
+        ema50 = float(last["EMA50"])
+        rsi = float(last["RSI"])
+        price = float(last["close"])
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("Некорректные значения рыночных данных") from None
+
+    values = [ema20, ema50, rsi, price]
+
+    if not all(math.isfinite(value) for value in values):
+        raise ValueError("Обнаружены некорректные числовые значения")
+
+    if ema20 <= 0 or ema50 <= 0 or price <= 0:
+        raise ValueError("Цена и EMA должны быть больше нуля")
+
+    if not 0 <= rsi <= 100:
+        raise ValueError("RSI должен находиться в диапазоне от 0 до 100")
+
+    return ema20, ema50, rsi, price
+
+
+def get_signal(df):
+    ema20, ema50, rsi, price = _get_last_values(df)
 
     if ema20 > ema50 and 50 < rsi < 70 and price > ema20:
         return "BUY"
@@ -21,12 +66,8 @@ def analyze_market(df):
     Оценка 0–100 показывает количество подтверждений условий BUY.
     Каждая причина выводится независимо от того, выполнено условие или нет.
     """
-    last = df.iloc[-1]
 
-    ema20 = float(last["EMA20"])
-    ema50 = float(last["EMA50"])
-    rsi = float(last["RSI"])
-    price = float(last["close"])
+    ema20, ema50, rsi, price = _get_last_values(df)
 
     score = 0
     reasons = []
