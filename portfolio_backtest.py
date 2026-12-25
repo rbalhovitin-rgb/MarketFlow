@@ -48,11 +48,21 @@ class PortfolioBacktest:
 
     @property
     def equity(self):
-        """Капитал: свободные деньги плюс вложенные суммы позиций."""
-        invested = sum(
-            position["allocation"]
-            for position in self.open_positions.values()
-        )
+        invested = 0.0
+        for position in self.open_positions.values():
+            allocation = position["allocation"]
+            entry_price = position.get("entry_price")
+            mark_price = position.get("mark_price")
+
+            if (
+                entry_price is not None
+                and mark_price is not None
+                and entry_price > 0
+            ):
+                invested += allocation * mark_price / entry_price
+            else:
+                invested += allocation
+
         return self.cash + invested
 
     @property
@@ -97,7 +107,7 @@ class PortfolioBacktest:
         ]
         self.skipped_trades = 0
 
-        events = defaultdict(lambda: {"entries": [], "exits": []})
+        events = defaultdict(lambda: {"entries": [], "exits": [], "marks": []})
 
         for trade in trades:
             required = (
@@ -151,10 +161,69 @@ class PortfolioBacktest:
             events[entry_time]["entries"].append(normalized)
             events[exit_time]["exits"].append(normalized)
 
+            entry_price = normalized.get("entry_price")
+            if entry_price is not None:
+                try:
+                    entry_price = float(entry_price)
+                except (TypeError, ValueError, OverflowError) as exc:
+                    raise ValueError("Invalid trade entry price") from exc
+                if not math.isfinite(entry_price) or entry_price <= 0:
+                    raise ValueError("Trade entry price must be finite and positive")
+                normalized["entry_price"] = entry_price
+
+            marks = normalized.get("mark_prices", [])
+            if not isinstance(marks, list):
+                raise ValueError("mark_prices must be a list")
+            if marks and entry_price is None:
+                raise ValueError("entry_price is required when mark_prices are provided")
+
+            normalized_marks = []
+            previous_mark_time = entry_time
+            for mark in marks:
+                if not isinstance(mark, dict) or "time" not in mark or "price" not in mark:
+                    raise ValueError("Each mark must contain time and price")
+
+                mark_time = mark["time"]
+                if isinstance(mark_time, bool) or not isinstance(mark_time, Integral):
+                    raise ValueError("Mark time must be an integer")
+                mark_time = int(mark_time)
+
+                try:
+                    mark_price = float(mark["price"])
+                except (TypeError, ValueError, OverflowError) as exc:
+                    raise ValueError("Invalid mark price") from exc
+
+                if not math.isfinite(mark_price) or mark_price <= 0:
+                    raise ValueError("Mark price must be finite and positive")
+                if mark_time <= previous_mark_time or mark_time > exit_time:
+                    raise ValueError("Mark times must increase and be after entry, no later than exit")
+
+                normalized_mark = {"time": mark_time, "price": mark_price}
+                normalized_marks.append(normalized_mark)
+                events[mark_time]["marks"].append((normalized, mark_price))
+                previous_mark_time = mark_time
+
+            normalized["mark_prices"] = normalized_marks
+            normalized["entry_price"] = entry_price
+
         for timestamp in sorted(events):
             event = events[timestamp]
 
             # Сначала закрываем позиции.
+            # Apply completed-candle marks before exits at the same timestamp.
+            for trade, mark_price in sorted(
+                event["marks"],
+                key=lambda item: item[0]["symbol"],
+            ):
+                symbol = trade["symbol"]
+                position = self.open_positions.get(symbol)
+                if position is None or position["trade"] is not trade:
+                    continue
+                position["mark_price"] = mark_price
+
+            if event["marks"]:
+                self._record_equity(timestamp)
+
             for trade in sorted(
                 event["exits"],
                 key=lambda item: item["symbol"],
@@ -204,9 +273,12 @@ class PortfolioBacktest:
 
                 self.cash -= allocation
 
+                entry_price = trade.get("entry_price")
                 self.open_positions[symbol] = {
                     "allocation": allocation,
                     "trade": trade,
+                    "entry_price": entry_price,
+                    "mark_price": entry_price,
                 }
 
             self._record_equity(timestamp)

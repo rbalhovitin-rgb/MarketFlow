@@ -25,6 +25,26 @@ HOUR_MS = 60 * 60 * 1000
 FOUR_HOURS_MS = 4 * HOUR_MS
 
 
+def _infer_candle_interval_ms(df):
+    times = sorted({
+        int(value)
+        for value in df["time"].dropna().tolist()
+    })
+    differences = [
+        right - left
+        for left, right in zip(times, times[1:])
+        if right > left
+    ]
+    if not differences:
+        return HOUR_MS
+
+    differences.sort()
+    middle = len(differences) // 2
+    if len(differences) % 2:
+        return differences[middle]
+    return int((differences[middle - 1] + differences[middle]) / 2)
+
+
 def remove_unclosed_candles(df, duration_ms):
     if df is None or df.empty:
         return df
@@ -194,6 +214,18 @@ def simulate_trade(df, signal_index, horizon):
         and last_index < requested_last_index
     )
 
+    candle_interval_ms = _infer_candle_interval_ms(df)
+
+    # ?????????? ?????? ?????, ????????????? ?? ????? ??????.
+    # ???? ???????? exit-????? ?? ?????? ???????? ? ????????????? ??????.
+    mark_prices = []
+    for mark_index in range(entry_index, exit_index):
+        mark_candle = df.iloc[mark_index]
+        mark_prices.append({
+            "time": int(mark_candle["time"]) + candle_interval_ms,
+            "price": float(mark_candle["close"]),
+        })
+
     return {
         "entry_price": entry_price,
         "exit_price": execution_exit,
@@ -201,7 +233,8 @@ def simulate_trade(df, signal_index, horizon):
         "exit_index": exit_index,
         "return_percent": net_return,
         "reason": exit_reason,
-        "truncated": truncated
+        "truncated": truncated,
+        "mark_prices": mark_prices,
     }
 
 

@@ -1,4 +1,4 @@
-﻿import pandas as pd
+import pandas as pd
 import pytest
 
 import backtest
@@ -157,3 +157,18 @@ def test_early_take_profit_is_not_truncated():
 
     assert trade["reason"] == "TAKE_PROFIT"
     assert trade["truncated"] is False
+
+
+def test_exit_candle_close_is_not_used_as_mark_price():
+    df = make_candles([
+        {"time": 0, "open": 100, "high": 101, "low": 99, "close": 100},
+        {"time": 3600000, "open": 100, "high": 101, "low": 99, "close": 90},
+        {"time": 7200000, "open": 100, "high": 101, "low": 99, "close": 110},
+    ])
+
+    result = simulate_trade(df, 0, 2)
+
+    assert result["reason"] == "TIME_EXIT"
+    assert result["mark_prices"] == [
+        {"time": 7200000, "price": 90.0}
+    ]

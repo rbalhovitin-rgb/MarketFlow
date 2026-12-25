@@ -260,3 +260,79 @@ def test_empty_symbol_is_rejected():
     engine = PortfolioBacktest()
     with pytest.raises(ValueError):
         engine.run([trade("   ", 1, 2, 5)])
+
+
+def test_unrealized_loss_is_included_in_max_drawdown():
+    engine = PortfolioBacktest(initial_balance=10000)
+    item = trade("BTCUSDT", 1, 4, 10)
+    item["entry_price"] = 100
+    item["mark_prices"] = [{"time": 2, "price": 90}]
+
+    report = engine.run([item])
+
+    assert report["max_drawdown"] == pytest.approx(1.0)
+    assert report["final_equity"] == pytest.approx(10100)
+
+
+def test_unrealized_recovery_updates_equity_without_changing_final_result():
+    engine = PortfolioBacktest(initial_balance=10000)
+    item = trade("BTCUSDT", 1, 5, 10)
+    item["entry_price"] = 100
+    item["mark_prices"] = [
+        {"time": 2, "price": 90},
+        {"time": 3, "price": 105},
+    ]
+
+    report = engine.run([item])
+
+    assert report["max_drawdown"] == pytest.approx(1.0)
+    assert report["final_equity"] == pytest.approx(10100)
+
+
+def test_mark_at_exit_timestamp_is_applied_before_exit():
+    engine = PortfolioBacktest(initial_balance=10000)
+    item = trade("BTCUSDT", 1, 2, 10)
+    item["entry_price"] = 100
+    item["mark_prices"] = [{"time": 2, "price": 90}]
+
+    report = engine.run([item])
+
+    assert report["max_drawdown"] == pytest.approx(1.0)
+    assert report["final_equity"] == pytest.approx(10100)
+    assert report["open_positions"] == 0
+
+
+def test_mark_events_from_skipped_overlapping_trade_are_ignored():
+    engine = PortfolioBacktest(initial_balance=10000)
+    active = trade("BTCUSDT", 1, 5, 10)
+    active["entry_price"] = 100
+    skipped = trade("BTCUSDT", 2, 3, -50)
+    skipped["entry_price"] = 100
+    skipped["mark_prices"] = [{"time": 3, "price": 1}]
+
+    report = engine.run([active, skipped])
+
+    assert report["trades"] == 1
+    assert report["final_equity"] == pytest.approx(10100)
+    assert report["max_drawdown"] == pytest.approx(0)
+
+
+@pytest.mark.parametrize("bad_price", [0, -1, float("nan"), float("inf"), float("-inf")])
+def test_invalid_mark_price_is_rejected(bad_price):
+    engine = PortfolioBacktest()
+    item = trade("BTCUSDT", 1, 4, 5)
+    item["entry_price"] = 100
+    item["mark_prices"] = [{"time": 2, "price": bad_price}]
+
+    with pytest.raises(ValueError):
+        engine.run([item])
+
+
+def test_mark_timestamp_must_be_after_entry_and_no_later_than_exit():
+    engine = PortfolioBacktest()
+    item = trade("BTCUSDT", 1, 4, 5)
+    item["entry_price"] = 100
+    item["mark_prices"] = [{"time": 1, "price": 95}]
+
+    with pytest.raises(ValueError):
+        engine.run([item])
