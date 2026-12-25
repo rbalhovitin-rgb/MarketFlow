@@ -1,4 +1,4 @@
-﻿"""Портфельный бэктест для нескольких спотовых монет."""
+"""Портфельный бэктест для нескольких спотовых монет."""
 
 from collections import defaultdict
 
@@ -134,12 +134,13 @@ class PortfolioBacktest:
                 key=lambda item: item["symbol"],
             ):
                 symbol = trade["symbol"]
-                position = self.open_positions.pop(symbol, None)
+                position = self.open_positions.get(symbol)
 
-                # Сделка могла быть пропущена при входе.
-                if position is None:
+                # ?? ????????? ??????? ???????? ??????????? ??????.
+                if position is None or position["trade"] is not trade:
                     continue
 
+                self.open_positions.pop(symbol)
                 allocation = position["allocation"]
                 result = allocation * (
                     1 + trade["return_percent"] / 100
