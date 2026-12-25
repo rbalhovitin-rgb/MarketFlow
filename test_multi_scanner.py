@@ -320,3 +320,18 @@ def test_scan_one_coin_handles_invalid_market_metadata():
     assert result["symbol"] == "BTCUSDT"
     assert result["status"] == "ERROR"
     assert result["decision"] == "ERROR"
+
+@pytest.mark.parametrize(
+    "value",
+    ["invalid", "nan", "inf", "-inf", None]
+)
+def test_safe_float_returns_default_for_invalid_values(value):
+    from multi_scanner import safe_float
+
+    assert safe_float(value) == 0.0
+
+
+def test_safe_float_converts_valid_number():
+    from multi_scanner import safe_float
+
+    assert safe_float("123.45") == 123.45

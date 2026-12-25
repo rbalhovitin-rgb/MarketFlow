@@ -1,4 +1,5 @@
 
+import math
 from exchange import Exchange
 from indicators import add_ema, add_rsi
 from strategy import analyze_market, get_signal
@@ -45,11 +46,16 @@ def prepare_candles(exchange, symbol, interval):
 
 
 def safe_float(value, default=0.0):
-    """Безопасно преобразует значение в число."""
+    """Безопасно преобразует значение в конечное число."""
     try:
-        return float(value)
+        result = float(value)
     except (TypeError, ValueError):
         return default
+
+    if not math.isfinite(result):
+        return default
+
+    return result
 
 def determine_trend(last):
     """Определяет направление тренда по EMA20 и EMA50."""
