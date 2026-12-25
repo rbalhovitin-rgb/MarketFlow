@@ -298,3 +298,25 @@ def test_scan_market_returns_empty_list_when_no_coins(monkeypatch):
     results = multi_scanner.scan_market()
 
     assert results == []
+
+def test_scan_one_coin_handles_invalid_market_metadata():
+    import multi_scanner
+
+    coin = {
+        "symbol": "BTCUSDT",
+        "turnover24h": "invalid",
+        "spread_percent": "invalid",
+    }
+
+    class FakeExchange:
+        def get_candles(self, **kwargs):
+            raise ConnectionError("Ошибка тестового подключения")
+
+    result = multi_scanner.scan_one_coin(
+        exchange=FakeExchange(),
+        coin=coin
+    )
+
+    assert result["symbol"] == "BTCUSDT"
+    assert result["status"] == "ERROR"
+    assert result["decision"] == "ERROR"

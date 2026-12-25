@@ -44,6 +44,13 @@ def prepare_candles(exchange, symbol, interval):
     return closed_df
 
 
+def safe_float(value, default=0.0):
+    """Безопасно преобразует значение в число."""
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
 def determine_trend(last):
     """Определяет направление тренда по EMA20 и EMA50."""
 
@@ -137,8 +144,8 @@ def scan_one_coin(exchange, coin):
             "rsi": 0,
             "ema20": 0,
             "ema50": 0,
-            "turnover24h": float(coin.get("turnover24h", 0)),
-            "spread_percent": float(coin.get("spread_percent", 0)),
+            "turnover24h": safe_float(coin.get("turnover24h", 0)),
+            "spread_percent": safe_float(coin.get("spread_percent", 0)),
             "reasons": str(error),
             "status": "ERROR"
         }
