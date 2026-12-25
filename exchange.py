@@ -107,6 +107,14 @@ class Exchange:
         min_turnover=5_000_000,
         max_spread_percent=0.3
     ):
+        """
+        Возвращает наиболее ликвидные USDT-пары Bybit Spot.
+
+        limit: сколько монет вернуть.
+        min_turnover: минимальный оборот за 24 часа в USDT.
+        max_spread_percent: максимально допустимый спред в процентах.
+        """
+
         if (
             isinstance(limit, bool)
             or not isinstance(limit, int)
@@ -129,13 +137,6 @@ class Exchange:
             or max_spread_percent < 0
         ):
             raise ValueError("max_spread_percent должен быть конечным неотрицательным числом")
-        """
-        Возвращает наиболее ликвидные USDT-пары Bybit Spot.
-
-        limit: сколько монет вернуть.
-        min_turnover: минимальный оборот за 24 часа в USDT.
-        max_spread_percent: максимально допустимый спред в процентах.
-        """
 
 
         # Получаем список доступных спотовых инструментов.
@@ -149,7 +150,7 @@ class Exchange:
             if pages_loaded >= max_pages:
                 raise ValueError(
                     "Превышено максимальное количество страниц Bybit"
-    )
+                )
             params = {
                 "category": self.CATEGORY,
                 "limit": 1000
@@ -232,6 +233,11 @@ class Exchange:
 
         candidates = []
         seen_symbols = set()
+        excluded_suffixes = (
+            "2LUSDT", "2SUSDT", "3LUSDT", "3SUSDT",
+            "5LUSDT", "5SUSDT", "UPUSDT", "DOWNUSDT",
+            "BULLUSDT", "BEARUSDT"
+        )
 
         for instrument in instruments:
             symbol = instrument.get("symbol")
@@ -259,13 +265,6 @@ class Exchange:
 
             if not symbol.endswith("USDT"):
                 continue
-
-            # Исключаем некоторые токены с плечом и обратной динамикой.
-            excluded_suffixes = (
-                "2LUSDT", "2SUSDT", "3LUSDT", "3SUSDT",
-                "5LUSDT", "5SUSDT", "UPUSDT", "DOWNUSDT",
-                "BULLUSDT", "BEARUSDT"
-            )
 
             if symbol.endswith(excluded_suffixes):
                 continue
@@ -297,9 +296,6 @@ class Exchange:
             if turnover < min_turnover:
                 continue
 
-            if turnover < 0:
-                continue
-
             if last_price <= 0 or bid <= 0 or ask <= 0:
                 continue
 
@@ -326,4 +322,4 @@ class Exchange:
             reverse=True
         )
 
-        return candidates[:int(limit)]
+        return candidates[:limit]
