@@ -1,6 +1,8 @@
 """Портфельный бэктест для нескольких спотовых монет."""
 
 from collections import defaultdict
+import math
+from numbers import Integral
 
 
 INITIAL_BALANCE = 10_000.0
@@ -15,15 +17,25 @@ class PortfolioBacktest:
         position_size=POSITION_SIZE,
         max_open_positions=MAX_OPEN_POSITIONS,
     ):
-        if initial_balance <= 0:
-            raise ValueError("Начальный капитал должен быть больше нуля")
-        if not 0 < position_size <= 1:
-            raise ValueError("Размер позиции должен быть от 0 до 1")
-        if max_open_positions < 1:
-            raise ValueError("Должна быть хотя бы одна открытая позиция")
+        try:
+            initial_balance = float(initial_balance)
+            position_size = float(position_size)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError("Invalid portfolio parameters") from exc
 
-        self.initial_balance = float(initial_balance)
-        self.position_size = float(position_size)
+        if not math.isfinite(initial_balance) or initial_balance <= 0:
+            raise ValueError("Initial balance must be finite and positive")
+        if not math.isfinite(position_size) or not 0 < position_size <= 1:
+            raise ValueError("Position size must be finite and between 0 and 1")
+        if (
+            isinstance(max_open_positions, bool)
+            or not isinstance(max_open_positions, Integral)
+            or max_open_positions < 1
+        ):
+            raise ValueError("Maximum open positions must be a positive integer")
+
+        self.initial_balance = initial_balance
+        self.position_size = position_size
         self.max_open_positions = int(max_open_positions)
 
         self.cash = float(initial_balance)
@@ -100,13 +112,27 @@ class PortfolioBacktest:
                     f"В сделке отсутствуют поля: {', '.join(missing)}"
                 )
 
-            symbol = str(trade["symbol"])
-            entry_time = int(trade["entry_time"])
-            exit_time = int(trade["exit_time"])
-            return_percent = float(trade["return_percent"])
+            symbol = str(trade["symbol"]).strip()
 
             if not symbol:
-                raise ValueError("У сделки не указан symbol")
+                raise ValueError("Trade symbol cannot be empty")
+
+            for field in ("entry_time", "exit_time"):
+                value = trade[field]
+                if isinstance(value, bool) or not isinstance(value, Integral):
+                    raise ValueError(f"{field} must be an integer")
+
+            entry_time = int(trade["entry_time"])
+            exit_time = int(trade["exit_time"])
+
+            try:
+                return_percent = float(trade["return_percent"])
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise ValueError("Invalid trade return") from exc
+
+            if not math.isfinite(return_percent):
+                raise ValueError("Trade return must be finite")
+
             if exit_time <= entry_time:
                 raise ValueError(
                     f"{symbol}: время закрытия должно быть позже входа"

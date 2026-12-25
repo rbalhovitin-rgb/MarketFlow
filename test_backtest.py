@@ -135,3 +135,25 @@ def test_entry_candle_is_not_stop_loss_gap(monkeypatch):
 
     assert trade["reason"] == "STOP_LOSS"
     assert trade["exit_index"] == 1
+def test_early_stop_loss_is_not_truncated():
+    df = make_candles([
+        {"time": 0, "open": 100, "high": 101, "low": 99, "close": 100},
+        {"time": 1, "open": 100, "high": 101, "low": 97, "close": 98},
+    ])
+
+    trade = simulate_trade(df, 0, 10)
+
+    assert trade["reason"] == "STOP_LOSS"
+    assert trade["truncated"] is False
+
+
+def test_early_take_profit_is_not_truncated():
+    df = make_candles([
+        {"time": 0, "open": 100, "high": 101, "low": 99, "close": 100},
+        {"time": 1, "open": 100, "high": 105, "low": 99, "close": 104},
+    ])
+
+    trade = simulate_trade(df, 0, 10)
+
+    assert trade["reason"] == "TAKE_PROFIT"
+    assert trade["truncated"] is False

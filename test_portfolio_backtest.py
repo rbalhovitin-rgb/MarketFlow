@@ -1,4 +1,4 @@
-﻿import pytest
+import pytest
 
 from portfolio_backtest import PortfolioBacktest
 
@@ -204,3 +204,59 @@ def test_portfolio_horizons_are_calculated_separately():
 
     assert reports[5]["final_equity"] == pytest.approx(10100)
     assert reports[10]["final_equity"] == pytest.approx(9900)
+
+def test_skipped_overlapping_trade_cannot_close_active_position():
+    engine = PortfolioBacktest(
+        initial_balance=10000,
+        position_size=0.10,
+        max_open_positions=5,
+    )
+
+    trades = [
+        trade("BTCUSDT", 1, 10, 10),
+        trade("BTCUSDT", 2, 3, -50),
+    ]
+
+    report = engine.run(trades)
+
+    assert report["trades"] == 1
+    assert report["final_equity"] == pytest.approx(10100)
+    assert report["open_positions"] == 0
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+def test_invalid_initial_balance_is_rejected(value):
+    with pytest.raises(ValueError):
+        PortfolioBacktest(initial_balance=value)
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+def test_invalid_position_size_is_rejected(value):
+    with pytest.raises(ValueError):
+        PortfolioBacktest(position_size=value)
+
+
+@pytest.mark.parametrize("value", [1.5, 0, -1, True])
+def test_invalid_max_open_positions_is_rejected(value):
+    with pytest.raises(ValueError):
+        PortfolioBacktest(max_open_positions=value)
+
+
+@pytest.mark.parametrize("field_value", [1.5, True])
+def test_non_integer_trade_timestamp_is_rejected(field_value):
+    engine = PortfolioBacktest()
+    with pytest.raises(ValueError):
+        engine.run([trade("BTCUSDT", field_value, 3, 5)])
+
+
+@pytest.mark.parametrize("field_value", [float("nan"), float("inf"), float("-inf")])
+def test_non_finite_trade_return_is_rejected(field_value):
+    engine = PortfolioBacktest()
+    with pytest.raises(ValueError):
+        engine.run([trade("BTCUSDT", 1, 2, field_value)])
+
+
+def test_empty_symbol_is_rejected():
+    engine = PortfolioBacktest()
+    with pytest.raises(ValueError):
+        engine.run([trade("   ", 1, 2, 5)])
