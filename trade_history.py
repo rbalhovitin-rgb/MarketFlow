@@ -1,4 +1,5 @@
 
+import math
 import sqlite3
 import os
 from datetime import datetime, timezone
@@ -37,20 +38,32 @@ def init_db():
 
 
 def record_signal(symbol, signal, entry, sl, tp, rr):
-    """Записывает новую виртуальную сделку."""
+    """Проверяет и записывает новую виртуальную сделку."""
 
     if signal not in ("BUY", "SELL"):
         return None
 
-    if any(value is None for value in (entry, sl, tp, rr)):
+    if not isinstance(symbol, str) or not symbol.strip():
         return None
 
-    entry = float(entry)
-    sl = float(sl)
-    tp = float(tp)
-    rr = float(rr)
+    if any(value is None or isinstance(value, bool)
+           for value in (entry, sl, tp, rr)):
+        return None
 
-    if min(entry, sl, tp, rr) <= 0:
+    try:
+        entry = float(entry)
+        sl = float(sl)
+        tp = float(tp)
+        rr = float(rr)
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+    values = (entry, sl, tp, rr)
+
+    if not all(math.isfinite(value) for value in values):
+        return None
+
+    if min(values) <= 0:
         return None
 
     # Проверяем правильность уровней.
@@ -69,7 +82,7 @@ def record_signal(symbol, signal, entry, sl, tp, rr):
               AND status = 'OPEN'
             ORDER BY id DESC
             LIMIT 1
-        """, (symbol, signal)).fetchone()
+        """, (symbol.strip(), signal)).fetchone()
 
         if existing:
             return existing[0]
@@ -81,7 +94,7 @@ def record_signal(symbol, signal, entry, sl, tp, rr):
             )
             VALUES (?, ?, ?, ?, ?, ?, 'OPEN', ?)
         """, (
-            symbol,
+            symbol.strip(),
             signal,
             entry,
             sl,
@@ -94,51 +107,81 @@ def record_signal(symbol, signal, entry, sl, tp, rr):
         return cursor.lastrowid
 
 
+
 def _to_utc_datetime(value):
     """Преобразует время в UTC."""
 
     if isinstance(value, (int, float)):
+        if not math.isfinite(value):
+            raise ValueError("Некорректное время свечи")
+
         return datetime.fromtimestamp(
             value / 1000,
             tz=timezone.utc
         )
 
-    parsed = pd.to_datetime(value, utc=True)
-    return parsed.to_pydatetime()
+    try:
+        parsed = pd.to_datetime(value, utc=True, errors="raise")
+        return parsed.to_pydatetime()
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("Некорректное время свечи") from None
 
 
 def update_open_signals(symbol, candles):
     """
     Проверяет открытые сделки по завершённым свечам.
 
-    candles — DataFrame со столбцами time, high, low.
-
+    Проверяет структуру и корректность рыночных данных.
     Если SL и TP достигнуты внутри одной свечи,
     результатом считается SL.
     """
 
-    if candles is None or candles.empty:
+    if not isinstance(candles, pd.DataFrame):
+        raise ValueError("Ожидается DataFrame со свечами")
+
+    if candles.empty:
         return []
 
     required = {"time", "high", "low"}
 
     if not required.issubset(candles.columns):
-        raise ValueError(
-            "Нужны столбцы time, high и low"
-        )
+        raise ValueError("Нужны столбцы time, high и low")
 
     prepared = candles.copy()
 
-    prepared["_candle_time"] = prepared["time"].apply(
-        _to_utc_datetime
-    )
+    # Проверяем время каждой свечи.
+    try:
+        prepared["_candle_time"] = prepared["time"].apply(
+            _to_utc_datetime
+        )
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("Некорректное время свечи") from None
 
-    prepared["high"] = prepared["high"].astype(float)
-    prepared["low"] = prepared["low"].astype(float)
+    # Проверяем High и Low.
+    try:
+        prepared["high"] = pd.to_numeric(
+            prepared["high"], errors="raise"
+        )
+        prepared["low"] = pd.to_numeric(
+            prepared["low"], errors="raise"
+        )
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("Некорректные цены свечей") from None
 
-    prepared = prepared.sort_values(
-        "_candle_time"
-    )
+    for high, low in zip(prepared["high"], prepared["low"]):
+        high = float(high)
+        low = float(low)
+
+        if (
+            not math.isfinite(high)
+            or not math.isfinite(low)
+            or high <= 0
+            or low <= 0
+            or high < low
+        ):
+            raise ValueError("Обнаружены некорректные цены свечи")
+
+    prepared = prepared.sort_values("_candle_time")
 
     closed_signals = []
 
@@ -156,8 +199,7 @@ def update_open_signals(symbol, candles):
 
             created_time = _to_utc_datetime(created_at)
 
-            # Свечи, начавшиеся до создания сделки,
-            # не учитываем.
+            # Не учитываем свечи, начавшиеся до создания сделки.
             trade_candles = prepared[
                 prepared["_candle_time"] >= created_time
             ]
@@ -174,12 +216,15 @@ def update_open_signals(symbol, candles):
                     sl_hit = low <= float(sl)
                     tp_hit = high >= float(tp)
 
-                else:
+                elif signal == "SELL":
                     sl_hit = high >= float(sl)
                     tp_hit = low <= float(tp)
 
-                # Если за одну свечу достигнуты оба уровня,
-                # выбираем более осторожный результат — SL.
+                else:
+                    continue
+
+                # При одновременном достижении SL и TP
+                # выбираем более осторожный результат.
                 if sl_hit:
                     result = "SL"
                     hit_time = candle["_candle_time"]
@@ -219,44 +264,6 @@ def update_open_signals(symbol, candles):
     return closed_signals
 
 
-def get_stats():
-    """Возвращает статистику виртуальных сделок."""
-
-    with get_connection() as conn:
-
-        total = conn.execute(
-            "SELECT COUNT(*) FROM signals"
-        ).fetchone()[0]
-
-        tp = conn.execute(
-            "SELECT COUNT(*) FROM signals WHERE result = 'TP'"
-        ).fetchone()[0]
-
-        sl = conn.execute(
-            "SELECT COUNT(*) FROM signals WHERE result = 'SL'"
-        ).fetchone()[0]
-
-        opened = conn.execute(
-            "SELECT COUNT(*) FROM signals WHERE status = 'OPEN'"
-        ).fetchone()[0]
-
-    closed = tp + sl
-
-    winrate = (
-        tp / closed * 100
-        if closed > 0
-        else 0
-    )
-
-    return {
-        "total": total,
-        "tp": tp,
-        "sl": sl,
-        "open": opened,
-        "closed": closed,
-        "winrate": round(winrate, 2)
-    }
-
 
 def get_recent(limit=10):
     """Возвращает последние сделки."""
@@ -281,6 +288,37 @@ def get_recent(limit=10):
 
     return rows
 
+def get_stats():
+    """Возвращает статистику виртуальных сделок."""
+
+    with get_connection() as conn:
+        row = conn.execute("""
+            SELECT
+                COUNT(*) AS total,
+                SUM(CASE WHEN result = 'TP' THEN 1 ELSE 0 END) AS tp,
+                SUM(CASE WHEN result = 'SL' THEN 1 ELSE 0 END) AS sl,
+                SUM(CASE WHEN status = 'OPEN' THEN 1 ELSE 0 END) AS open_count,
+                SUM(CASE WHEN status = 'CLOSED' THEN 1 ELSE 0 END) AS closed
+            FROM signals
+        """).fetchone()
+
+    total, tp, sl, open_count, closed = row
+
+    tp = tp or 0
+    sl = sl or 0
+    open_count = open_count or 0
+    closed = closed or 0
+
+    winrate = round(tp / closed * 100, 2) if closed else 0.0
+
+    return {
+        "total": total,
+        "tp": tp,
+        "sl": sl,
+        "open": open_count,
+        "closed": closed,
+        "winrate": winrate,
+    }
 
 if __name__ == "__main__":
 
