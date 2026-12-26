@@ -6,7 +6,7 @@ import pandas as pd
 import trade_history
 
 
-@pytest.fixture
+@pytest.fixture(autouse=True)
 def test_db(tmp_path, monkeypatch):
     """Создаёт отдельную временную базу для тестов."""
 
